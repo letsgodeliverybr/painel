@@ -3491,6 +3491,14 @@ async function _confirmarEntregaParceira(parceiro,pedidoId){
 async function marcarPedidoPronto(pedidoId, statusAtual){
   if(statusAtual==='pronto')return;
   const p=allPedidos.find(x=>x.id===pedidoId)||_tabelaPedidosDia.find(x=>x.id===pedidoId);
+  // Pronto não tira entregador de pedido de outra origem (2026-11-29): pedido
+  // do iFood/Open Delivery/app do cliente (origem fora de 'loja'/'backend') que
+  // já tem entregador: quando a LOJA clica em Pronto, nada acontece e nenhuma
+  // mensagem aparece (pedido explícito do usuário). Pedido criado pela própria
+  // loja (site/painel) segue como antes (pergunta e desaloca). O banco garante o
+  // mesmo (tg_00_pronto_externo_mantem_entregador) para aba desatualizada;
+  // ADM/suporte continuam podendo desalocar com a confirmação.
+  if(currentPerfil==='loja'&&(p?.motoboy_id||p?.entregador_id)&&!['loja','backend'].includes(p?.origem||'backend'))return;
   if(!(await _confirmarProntoCreditoRetido(p)))return;
   if(!(await _confirmarProntoFaturaDiaria(p)))return;
   // Trava real (2026-09-12, bug real corrigido — pedido #3): antes disso
@@ -3538,6 +3546,13 @@ async function marcarPedidoPronto(pedidoId, statusAtual){
   // O banco pode recusar em silêncio (pedido retido volta ao status de
   // antes, tg_01_credito_retido_nao_despacha): confere a linha devolvida.
   const _rowPronto=Array.isArray(resultPatch)?resultPatch[0]:null;
+  // Tela da loja desatualizada (entregador aceitou e a tela ainda não mostrava):
+  // o banco recusou o pronto do pedido externo e manteve o entregador. Sem
+  // mensagem, só atualiza a tela (mesma regra do retorno silencioso acima).
+  if(_rowPronto&&_rowPronto.status!=='pronto'&&currentPerfil==='loja'&&(_rowPronto.motoboy_id||_rowPronto.entregador_id)&&!['loja','backend'].includes(_rowPronto.origem||'backend')){
+    await atualizarTudo();
+    return;
+  }
   if(!_rowPronto||_rowPronto.status!=='pronto'){
     showNotif('Pedido Não Foi Para Pronto',`O Banco Manteve O Pedido Como ${STATUS_LABEL[_rowPronto?.status]||_rowPronto?.status||'Estava'}. Motoboys Não Foram Notificados.`,'var(--yellow)');
     await atualizarTudo();
