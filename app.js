@@ -325,41 +325,43 @@ function _calcTaxaLoja(p,faixasOverride){
 }
 async function _getFaixasCobranca(lojaId){
   if(!lojaId) return _faixasCobranca;
-  let loja=allLojas.find(l=>l.id===lojaId);
-  if(!loja){
-    const _r=await db('lojas','GET',null,`?id=eq.${lojaId}&select=id,tabela_cobranca_id&limit=1`).catch(()=>[]);
-    loja=Array.isArray(_r)&&_r[0]?_r[0]:null;
-  }
+  // Tabela ATUAL da loja lida no banco a cada cálculo (2026-12): allLojas é carregado no login e,
+  // numa aba aberta há dias (ex.: painel da própria loja), seguia cobrando pela tabela antiga
+  // depois de o adm trocar a tabela da loja. Só se a leitura falhar usa allLojas, como antes.
+  const _r=await db('lojas','GET',null,`?id=eq.${lojaId}&select=id,tabela_cobranca_id&limit=1`).catch(()=>null);
+  const loja=(Array.isArray(_r)&&_r[0])?_r[0]:allLojas.find(l=>l.id===lojaId);
   const tabId=loja?.tabela_cobranca_id||null;
   if(!tabId) return _faixasCobranca;
-  if(_faixasCachePorTabela[tabId]) return _faixasCachePorTabela[tabId];
+  // sem cache das faixas: lidas a cada cálculo (troca/edição da tabela vale na hora)
   const [res,tabRes]=await Promise.all([
     db('tabelas_preco_faixas','GET',null,`?tabela_id=eq.${tabId}&order=km_ate.asc`),
     db('tabelas_preco','GET',null,`?id=eq.${tabId}&select=km_adicional_valor&limit=1`)
   ]);
   const arr=Array.isArray(res)?res:[];
   arr._kmAdicional=parseFloat(Array.isArray(tabRes)&&tabRes[0]?tabRes[0].km_adicional_valor:0)||0;
+  if(!arr.length&&_faixasCachePorTabela[tabId]) return _faixasCachePorTabela[tabId]; // leitura falhou: última boa
   _faixasCachePorTabela[tabId]=arr;
-  return _faixasCachePorTabela[tabId];
+  return arr;
 }
 async function _getFaixasPagamento(lojaId){
   if(!lojaId) return _faixasPagamento;
-  let loja=allLojas.find(l=>l.id===lojaId);
-  if(!loja){
-    const _r=await db('lojas','GET',null,`?id=eq.${lojaId}&select=id,tabela_pagamento_id&limit=1`).catch(()=>[]);
-    loja=Array.isArray(_r)&&_r[0]?_r[0]:null;
-  }
+  // Tabela ATUAL da loja lida no banco a cada cálculo (2026-12): allLojas é carregado no login e,
+  // numa aba aberta há dias (ex.: painel da própria loja), seguia cobrando pela tabela antiga
+  // depois de o adm trocar a tabela da loja. Só se a leitura falhar usa allLojas, como antes.
+  const _r=await db('lojas','GET',null,`?id=eq.${lojaId}&select=id,tabela_pagamento_id&limit=1`).catch(()=>null);
+  const loja=(Array.isArray(_r)&&_r[0])?_r[0]:allLojas.find(l=>l.id===lojaId);
   const tabId=loja?.tabela_pagamento_id||null;
   if(!tabId) return _faixasPagamento;
-  if(_faixasCachePorTabelaPag[tabId]) return _faixasCachePorTabelaPag[tabId];
+  // sem cache das faixas: lidas a cada cálculo (troca/edição da tabela vale na hora)
   const [res,tabRes]=await Promise.all([
     db('tabelas_preco_faixas','GET',null,`?tabela_id=eq.${tabId}&order=km_ate.asc`),
     db('tabelas_preco','GET',null,`?id=eq.${tabId}&select=km_adicional_valor&limit=1`)
   ]);
   const arr=Array.isArray(res)?res:[];
   arr._kmAdicional=parseFloat(Array.isArray(tabRes)&&tabRes[0]?tabRes[0].km_adicional_valor:0)||0;
+  if(!arr.length&&_faixasCachePorTabelaPag[tabId]) return _faixasCachePorTabelaPag[tabId]; // leitura falhou: última boa
   _faixasCachePorTabelaPag[tabId]=arr;
-  return _faixasCachePorTabelaPag[tabId];
+  return arr;
 }
 let _precoDinTimers={};
 let _precoDinValores={cliente:0,entregador:0};
