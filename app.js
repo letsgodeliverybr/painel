@@ -6244,7 +6244,7 @@ function abrirEditarPedido(pedidoId){
   <div class="fi"><label>Taxa entrega (R$)</label><input type="number" id="ep-taxa" value="${p.taxa_entrega||0}" step="0.01"/></div>
 </div>
 <div class="form-row">
-  <div class="fi"><label>Gorjeta (R$)</label><input type="number" id="ep-gorjeta" value="${p.gorjeta||0}" step="0.50"/></div>
+  <div class="fi"><label>Gorjeta (R$)</label><input type="number" id="ep-gorjeta" value="${p.gorjeta||0}" step="0.50" oninput="_epChecarTetoMotoDebounce()"/></div>
   <div class="fi"><label>Retorno</label>
     <div id="ep-retorno-btn" onclick="_epToggleRetorno()" style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:10px;cursor:pointer;background:${p.com_retorno?'#1A56DB':'#3a3a3a'};transition:background .15s;user-select:none">
       <span style="font-size:16px">${p.com_retorno?'↩':'—'}</span>
@@ -6253,9 +6253,16 @@ function abrirEditarPedido(pedidoId){
   </div>
 </div>
 <div class="form-row">
-  ${currentPerfil==='adm'?`<div class="fi"><label>Taxa Motoboy (R$)</label><input type="number" id="ep-taxa-motoboy" value="${p.taxa_motoboy!=null?parseFloat(p.taxa_motoboy).toFixed(2):''}" placeholder="Auto" step="0.01"/></div>`:''}
+  ${currentPerfil==='adm'?`<div class="fi"><label>Taxa Motoboy (R$)</label><input type="number" id="ep-taxa-motoboy" value="${p.taxa_motoboy!=null?parseFloat(p.taxa_motoboy).toFixed(2):''}" placeholder="Auto" step="0.01" oninput="_epChecarTetoMotoDebounce()"/></div>`:''}
   <div class="fi"><label>Preço Dinâmico (R$)</label><input type="number" id="ep-preco-dinamico" value="${parseFloat(p.preco_dinamico)||''}" placeholder="0.00" step="0.01"/></div>
 </div>
+${currentPerfil==='adm'?`<div id="ep-motivo-box" style="display:none;margin:-2px 0 12px;padding:10px 12px;border:1px solid #f59e0b;border-radius:10px;background:rgba(245,158,11,.08)">
+  <div id="ep-motivo-info" style="font-size:12px;color:#f59e0b;font-weight:600;margin-bottom:8px"></div>
+  <div class="form-row" style="margin:0">
+    <div class="fi"><label>Motivo Do Valor Acima Da Tabela</label><select id="ep-motivo-sel" onchange="_epMotivoMudou()"><option value="">Selecione…</option>${_EP_MOTIVOS.map(m=>`<option value="${m}">${m}</option>`).join('')}<option value="Outro">Outro</option></select></div>
+    <div class="fi" id="ep-motivo-outro-fi" style="display:none"><label>Qual?</label><input id="ep-motivo-outro" placeholder="Descreva (mín. 5 letras)" maxlength="120"/></div>
+  </div>
+</div>`:''}
 ${p.taxa_extra!=null?`<div class="form-row"><div class="fi"><label>Taxa Extra (R$)</label><input type="number" id="ep-taxa-extra" value="${parseFloat(p.taxa_extra||0).toFixed(2)}" step="0.01"/></div><div class="fi"></div></div>`:''}
 <div class="form-row full"><div class="fi"><label>Observações</label><textarea id="ep-descricao">${esc(p.descricao)}</textarea></div></div>
 <div style="border-top:1px solid var(--border);margin:12px 0 10px;padding-top:10px">
@@ -6284,6 +6291,9 @@ ${p.taxa_extra!=null?`<div class="form-row"><div class="fi"><label>Taxa Extra (R
 <div id="ep-feedback" style="margin-top:4px"></div>
 </div><div class="modal-footer"><button class="btn-modal-cancel" onclick="document.getElementById('modal-editar-pedido').classList.remove('open')">Cancelar</button><button onclick="salvarEdicaoPedido('${pedidoId}')" style="background:#10B981;border:none;border-radius:10px;padding:10px 24px;color:#fff;font-weight:700;cursor:pointer;font-family:Inter,sans-serif;font-size:14px">${_icone('check',16,'btn-ico')}Salvar</button></div></div>`;
   modal.classList.add('open');
+  _epTeto=null;_epTetoUltimo={acima:false,teto:null};
+  if(currentPerfil==='adm')db('pedidos','GET',null,`?id=eq.${pedidoId}&select=taxa_motoboy_motivo&limit=1`)
+    .then(r=>{if(Array.isArray(r)&&r[0])_epPreencherMotivo(r[0].taxa_motoboy_motivo);}).catch(()=>{}).finally(()=>_epChecarTetoMoto());
 }
 let _npRetornoAtivo=false,_npRetItens=[];
 let _npPdC=0, _npPdE=0; // PD capturado no último calcularTaxaAuto, reutilizado em criarPedido
@@ -6308,6 +6318,48 @@ function _epToggleRetorno(){
   const lbl=document.getElementById('ep-retorno-lbl');
   if(btn)btn.style.background=_epRetornoAtivo?'#1A56DB':'#3a3a3a';
   if(lbl){lbl.textContent=_epRetornoAtivo?'Com Retorno':'Sem Retorno';lbl.style.color=_epRetornoAtivo?'#fff':'#888888';}
+  _epChecarTetoMotoDebounce();
+}
+// Motivo do valor acima da tabela (2026-12, pacote painel_motivo_taxa_motoboy). O banco
+// (gatilho tg_zz_taxa_motoboy_teto) limita taxa_motoboy ao teto da tabela de pagamento quando o
+// pedido não tem taxa_motoboy_motivo. O teto vem do próprio banco (taxa_motoboy_teto_pedido,
+// mesma conta do gatilho) com km, retorno e gorjeta do formulário. Sem resposta do banco
+// (função ainda não aplicada), nada aparece e o salvar segue como antes.
+const _EP_MOTIVOS=['Distância extra','Retorno','Chuva ou espera','Acerto com a loja'];
+let _epTeto=null,_epTetoUltimo={acima:false,teto:null},_epTetoTimer=null,_epTetoSeq=0;
+function _epChecarTetoMotoDebounce(){clearTimeout(_epTetoTimer);_epTetoTimer=setTimeout(()=>_epChecarTetoMoto(),400);}
+async function _epChecarTetoMoto(){
+  const el=document.getElementById('ep-taxa-motoboy'),box=document.getElementById('ep-motivo-box');
+  if(!el||!box||!_epPedidoAtual)return{acima:false,teto:null};
+  const seq=++_epTetoSeq;
+  const km=parseFloat(document.getElementById('ep-km')?.value),gorj=parseFloat(document.getElementById('ep-gorjeta')?.value);
+  const r=await dbRpc('taxa_motoboy_teto_pedido',{p_pedido:_epPedidoAtual.id,p_km:Number.isFinite(km)&&km>0?km:null,p_retorno:!!_epRetornoAtivo,p_gorjeta:Number.isFinite(gorj)?gorj:0});
+  if(seq!==_epTetoSeq)return _epTetoUltimo; // chegou resposta mais nova
+  _epTeto=(typeof r==='number'&&Number.isFinite(r))?r:null; // dbRpc devolve [] quando dá erro
+  const val=el.value!==''?parseFloat(el.value):null;
+  const acima=_epTeto!=null&&val!=null&&val>_epTeto+0.01;
+  box.style.display=acima?'block':'none';
+  const info=document.getElementById('ep-motivo-info');
+  if(info)info.textContent=acima?`⚠️ R$ ${val.toFixed(2)} está R$ ${(val-_epTeto).toFixed(2)} acima da tabela (R$ ${_epTeto.toFixed(2)}). Sem motivo, o valor volta para a tabela.`:'';
+  _epTetoUltimo={acima,teto:_epTeto};
+  return _epTetoUltimo;
+}
+function _epMotivoMudou(){
+  const s=document.getElementById('ep-motivo-sel')?.value,f=document.getElementById('ep-motivo-outro-fi');
+  if(f)f.style.display=s==='Outro'?'block':'none';
+  if(s==='Outro')document.getElementById('ep-motivo-outro')?.focus();
+}
+// Texto gravado em taxa_motoboy_motivo; null = motivo incompleto (o banco exige 5 letras).
+function _epMotivoTexto(){
+  const s=document.getElementById('ep-motivo-sel')?.value||'';
+  if(s==='Outro'){const t=(document.getElementById('ep-motivo-outro')?.value||'').trim();return t.length>=5?'Outro: '+t:null;}
+  return _EP_MOTIVOS.includes(s)?s:null;
+}
+function _epPreencherMotivo(m){
+  const sel=document.getElementById('ep-motivo-sel');if(!sel||!m)return;
+  if(_EP_MOTIVOS.includes(m))sel.value=m;
+  else{sel.value='Outro';const o=document.getElementById('ep-motivo-outro');if(o)o.value=String(m).replace(/^Outro:\s*/,'');}
+  _epMotivoMudou();
 }
 function _epToggleColeta(){
   const on=document.getElementById('ep-coleta-toggle')?.checked;
@@ -6351,6 +6403,7 @@ async function _epRecalcularTaxas(){
   if(novaTaxaMoto!=null){const el=document.getElementById('ep-taxa-motoboy');if(el)el.value=novaTaxaMoto.toFixed(2);}
   if(novaTaxaEntrega>0){const el=document.getElementById('ep-taxa');if(el)el.value=novaTaxaEntrega.toFixed(2);}
   if(info)info.textContent=`✅ ${distKm}km · Taxa loja: R$ ${(novaTaxaEntrega||0).toFixed(2)} · Motoboy: R$ ${(novaTaxaMoto||0).toFixed(2)}`;
+  _epChecarTetoMoto();
 }
 async function salvarEdicaoPedido(pedidoId){
   const fb=document.getElementById('ep-feedback');if(fb)fb.innerHTML='<div style="color:var(--text2);font-size:13px">⏳ Salvando...</div>';
@@ -6399,6 +6452,17 @@ async function salvarEdicaoPedido(pedidoId){
   // apagaria silenciosamente o taxa_motoboy real toda vez que loja
   // editasse qualquer outro campo do pedido.
   if(_epTaxaMotoEl)update.taxa_motoboy=_epTaxaMotoEl.value!==''?parseFloat(_epTaxaMotoEl.value):null;
+  // Motivo do valor acima da tabela: só quando o banco respondeu o teto (trava aplicada).
+  if(_epTaxaMotoEl){
+    const _chk=await _epChecarTetoMoto();
+    if(_chk.teto!=null){
+      if(_chk.acima){
+        const _m=_epMotivoTexto();
+        if(!_m){if(fb)fb.innerHTML='<span style="color:#ef4444;font-size:13px">Escolha O Motivo Do Valor Acima Da Tabela (Em "Outro", Descreva Com Ao Menos 5 Letras).</span>';return;}
+        update.taxa_motoboy_motivo=_m;
+      }else update.taxa_motoboy_motivo=null;
+    }
+  }
   if(_epGeo?.distKm){update.latitude=_epGeo.lat;update.longitude=_epGeo.lng;update.distancia_km=_epGeo.distKm;}
   // Coordenadas da coleta junto com o endereço: sem elas o mapa do Gestor
   // precisava geocodificar a coleta sozinho (pedidos #6925 e #7242, 23-24/10).
@@ -6417,7 +6481,12 @@ async function salvarEdicaoPedido(pedidoId){
   if(_epOd){delete update.taxa_entrega;delete update.preco_dinamico;}
   const res=await dbPatch('pedidos',update,`?id=eq.${pedidoId}`);
   if(res===null){if(fb)fb.innerHTML='<div style="color:var(--red);font-size:13px">❌ Erro Ao Salvar.</div>';showNotif('❌ Erro Ao Salvar Pedido','','var(--red)');return;}
-  await logAcao('editar_pedido',{pedido_id:pedidoId});
+  const _epSalvo=Array.isArray(res)?res[0]:null;
+  if(_epSalvo&&update.taxa_motoboy!=null&&Math.abs((parseFloat(_epSalvo.taxa_motoboy)||0)-update.taxa_motoboy)>0.009)
+    showNotif('⚠️ Taxa Do Entregador Limitada À Tabela',`Gravado R$ ${parseFloat(_epSalvo.taxa_motoboy).toFixed(2)} no lugar de R$ ${update.taxa_motoboy.toFixed(2)}`,'#f59e0b');
+  const _epPedidoTaxa=update.taxa_motoboy;
+  if(_epSalvo&&update.taxa_motoboy!=null)update.taxa_motoboy=_epSalvo.taxa_motoboy!=null?parseFloat(_epSalvo.taxa_motoboy):null; // lista local = o que o banco gravou
+  await logAcao('editar_pedido',_epTaxaMotoEl?{pedido_id:pedidoId,taxa_motoboy_antes:_epAnt?.taxa_motoboy??null,taxa_motoboy_pedido:_epPedidoTaxa??null,taxa_motoboy_depois:update.taxa_motoboy??null,taxa_motoboy_motivo:update.taxa_motoboy_motivo??null}:{pedido_id:pedidoId});
   // Recalcular taxa_entrega localmente usando _calcTaxaLoja
   const pedidoAtual=allPedidos.find(x=>x.id===pedidoId)||_tabelaPedidosDia.find(x=>x.id===pedidoId);
   const pedidoMerge={...(pedidoAtual||{}), ...update};
