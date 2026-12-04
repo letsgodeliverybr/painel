@@ -14,6 +14,16 @@ const _rastreioIdUrl=new URLSearchParams(window.location.search).get('rastrear')
 // login/sessão do rastreio acima. Só existe pra não dar 404 quando o
 // formulário deles (ou uma loja) acessar; sem fluxo OAuth real ainda.
 const _integracaoCardapiowebUrl=new URLSearchParams(window.location.search).get('integracao')==='cardapioweb';
+// Link "Ver a fatura completa" da mensagem do botão Enviar Faturas (?fatura=<id>): exige login; depois de
+// entrar, abre o Ver Fatura uma vez. A leitura passa pela RLS: a loja só abre fatura dela.
+const _faturaIdUrl=new URLSearchParams(window.location.search).get('fatura');
+let _faturaUrlAberta=false;
+function _abrirFaturaDaUrl(){
+  if(_faturaUrlAberta||!currentPerfil||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(_faturaIdUrl||''))return;
+  _faturaUrlAberta=true;
+  try{history.replaceState(null,'',location.pathname);}catch(e){}
+  setTimeout(()=>verFaturaCobranca(_faturaIdUrl),600);
+}
 
 function corStatus(status){
   const cores={'aguardando_pagamento':'#f59e0b','agendado':'#ef4444','recebido':'#ef4444','cancelado':'#ef4444','pronto':'#e91e8c','aceito':'#eab308','no_local':'#38BDF8','chegou_no_local':'#06b6d4','chegou_local':'#06b6d4','em_rota':'#1A56DB','chegou_destino':'#7c3aed','retornando':'#16a34a','finalizado':'#16a34a'};
@@ -4785,6 +4795,7 @@ async function fazerLogin(){
   if(currentPerfil==='adm'||currentPerfil==='suporte')iniciarRoteirizacao();
   if(currentPerfil==='adm')_iniciarMonitorWhatsapp();
   if(currentPerfil==='loja')_iniciarFaturaBannerLoja();
+  _abrirFaturaDaUrl();
 }
 function logout(){
   try{
@@ -5419,6 +5430,7 @@ function renderMapaPage(){
   if(currentPerfil==='loja'){
     if(_faturaBannerTickInterval)_tickFaturaBanner();
     else _iniciarFaturaBannerLoja();
+    _abrirFaturaDaUrl();
     // Mesmo fallback, mesmo motivo (ver comentário acima) — pro badge de
     // mensagens não lidas do chat não depender de fazerLogin() real rodar.
     if(_chatBadgeInterval)_carregarBadgeChatLoja();
@@ -14714,8 +14726,9 @@ function _buscarAprovarCobrancas(){
 async function _buscarCobrancasPendentes(){
   const pendWrap=document.getElementById('ac-pendentes-wrap');
   if(pendWrap)pendWrap.innerHTML='<div style="padding:24px;text-align:center;color:var(--text3)">🔍 Buscando...</div>';
-  const _rawCobs=await db('cobrancas_lojas','GET',null,`?select=*,lojas(nome,tipo_cobranca)&status=eq.pendente&order=created_at.desc`);
+  const _rawCobs=await db('cobrancas_lojas','GET',null,`?select=*,lojas(nome,tipo_cobranca,celular,telefone)&status=eq.pendente&order=created_at.desc`);
   const cobrancas=Array.isArray(_rawCobs)?_rawCobs:[];
+  _acCobsCache=cobrancas;
   if(Array.isArray(_rawCobs)&&cobrancas.length!==_faturasPendentesCount){_faturasPendentesCount=cobrancas.length;renderNavSidebar(_navAtivo);}
   if(!pendWrap)return;
   if(!cobrancas.length){
@@ -14731,7 +14744,8 @@ async function _buscarCobrancasPendentes(){
     </div>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:600"><input type="checkbox" id="ac-sel-all" onchange="_acToggleAll(this.checked)" style="width:16px;height:16px;cursor:pointer"/> Selecionar Todas</label>
-      <button onclick="_aprovarCobrancasSelecionadas()" style="margin-left:auto;background:#10b981;color:#fff;border:none;border-radius:8px;padding:9px 20px;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('check',16,'btn-ico')}Aprovar Selecionadas</button>
+      <button onclick="_enviarFaturasSelecionadas()" style="margin-left:auto;background:#1A56DB;color:#fff;border:none;border-radius:8px;padding:9px 20px;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('send',16,'btn-ico')}Enviar Faturas</button>
+      <button onclick="_aprovarCobrancasSelecionadas()" style="background:#10b981;color:#fff;border:none;border-radius:8px;padding:9px 20px;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('check',16,'btn-ico')}Aprovar Selecionadas</button>
     </div>
     <div style="overflow-x:auto"><table>
       <thead><tr><th style="width:40px"></th><th>Loja</th><th>Período</th><th>Vencimento</th><th>Pedidos</th><th>Valor Total</th><th>Gerado Em</th><th>Ações</th></tr></thead>
@@ -14748,7 +14762,7 @@ async function _buscarCobrancasPendentes(){
         <td>${c.qtd_pedidos||'—'}</td>
         <td style="font-weight:700;color:${vencida?'#dc2626':'#1A56DB'}">R$ ${(vencida?valorAtualizado:(parseFloat(c.valor_total)||0)).toFixed(2)}</td>
         <td style="font-size:12px;color:var(--text3)">${formatarDataHora(c.created_at)}</td>
-        <td style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="_aprovarCobrancaUnica('${c.id}')" style="background:#10b981;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('check',16,'btn-ico')}Aprovar</button><button onclick="verFaturaCobranca('${c.id}')" style="background:#6366f1;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('file-text',16,'btn-ico')}Ver Fatura</button><button onclick="recusarCobranca('${c.id}')" style="background:#ef4444;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('x',16,'btn-ico')}Recusar</button></td>
+        <td style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="_aprovarCobrancaUnica('${c.id}')" style="background:#10b981;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('check',16,'btn-ico')}Aprovar</button><button onclick="_enviarFaturasLoja('${c.loja_id}')" style="background:#1A56DB;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('send',16,'btn-ico')}Enviar Faturas</button><button onclick="verFaturaCobranca('${c.id}')" style="background:#6366f1;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('file-text',16,'btn-ico')}Ver Fatura</button><button onclick="recusarCobranca('${c.id}')" style="background:#ef4444;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('x',16,'btn-ico')}Recusar</button></td>
       </tr>`;}).join('')}</tbody>
     </table></div>`;
 }
@@ -14777,6 +14791,86 @@ async function _renderHistoricoCobrancas(inicio,fim){
   </div></div>`;
 }
 
+// ---- Enviar Faturas (WhatsApp) ----
+// Só abre o WhatsApp com o texto pronto: quem envia é você. Sem emoji, cada item numa linha.
+// Valor de cada fatura = o mesmo da linha do Aprovar Faturas (vencida usa a mesma conta da tela).
+let _acCobsCache=[];
+function _efMoeda(v){const [i,c]=(Math.round((parseFloat(v)||0)*100)/100).toFixed(2).split('.');return 'R$ '+i.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+c;}
+// Telefone da loja para o WhatsApp: celular (WhatsApp Financeiro) e, se vazio, telefone (WhatsApp Da Loja).
+function _efTelefoneLoja(loja){
+  for(const [campo,rotulo] of [['celular','WhatsApp Financeiro'],['telefone','WhatsApp Da Loja']]){
+    let d=String(loja?.[campo]||'').replace(/\D/g,'');
+    if(d.startsWith('55')&&d.length>=12)d=d.slice(2);
+    d=d.replace(/^0+/,'');
+    if(d.length===10||d.length===11)return{numero:'55'+d,campo,rotulo,fixo:d.length===10};
+  }
+  return null;
+}
+function _efMensagem(lojaNome,faturas){
+  const base=location.origin+location.pathname;
+  const L=[];
+  L.push('Olá, tudo bem?');
+  L.push(faturas.length>1?`Seguem as faturas da ${lojaNome}:`:`Segue a fatura da ${lojaNome}:`);
+  let soma=0;
+  for(const c of faturas){
+    const vencYMD=_faturaVencimentoYMD(c);
+    const r=_calcularJurosMultaFatura(c.valor_total,vencYMD,c.encargos_isentos_em);
+    const valor=r.diasAtraso>=1?r.valorAtualizado:(parseFloat(c.valor_total)||0);
+    soma+=valor;
+    L.push('');
+    L.push(`Período: ${formatarDataBR(c.data_inicio)} a ${formatarDataBR(c.data_fim)}`);
+    L.push(`Entregas: ${parseInt(c.qtd_pedidos,10)||0}`);
+    L.push(`Total: ${_efMoeda(valor)}`);
+    L.push(r.diasAtraso>=1?`Vencida em ${formatarDataBR(vencYMD)}`:`Vencimento: ${formatarDataBR(vencYMD)}`);
+    L.push(`Ver a fatura completa: ${base}?fatura=${c.id}`);
+  }
+  if(faturas.length>1){L.push('');L.push(`Total geral: ${_efMoeda(soma)}`);}
+  L.push('');
+  L.push('Pix (CNPJ): 54.039.529/0001-48');
+  L.push('Depois de pagar, é só enviar o comprovante por aqui.');
+  L.push('Qualquer dúvida, fico à disposição.');
+  L.push('');
+  L.push('#CadaKmUmSonho #ObrigadoPelaParceria');
+  L.push("Let's Go Delivery Tecnologia");
+  return L.join('\n');
+}
+// Faturas pendentes da loja, da mais antiga para a mais nova.
+function _efFaturasDaLoja(lojaId){
+  return _acCobsCache.filter(c=>c.loja_id===lojaId).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+}
+function _efLink(lojaId){
+  const fats=_efFaturasDaLoja(lojaId);if(!fats.length)return null;
+  const loja=fats[0].lojas||{};
+  const tel=_efTelefoneLoja(loja);
+  const nome=String(loja.nome||'').trim();
+  return{nome,tel,qtd:fats.length,url:tel?`https://wa.me/${tel.numero}?text=${encodeURIComponent(_efMensagem(nome,fats))}`:null};
+}
+function _enviarFaturasLoja(lojaId){
+  const x=_efLink(lojaId);
+  if(!x){showNotif('Atenção','Nenhuma Fatura Pendente Desta Loja','var(--yellow)');return;}
+  if(!x.tel){showNotif('Loja Sem WhatsApp',`${x.nome}: Preencha WhatsApp Financeiro Ou WhatsApp Da Loja No Cadastro`,'var(--yellow)');return;}
+  window.open(x.url,'_blank','noopener');
+}
+function _enviarFaturasSelecionadas(){
+  const ids=[...document.querySelectorAll('.ac-cb:checked')].map(cb=>cb.value);
+  if(!ids.length){showNotif('Atenção','Selecione Ao Menos Uma Fatura','var(--yellow)');return;}
+  const lojas=[...new Set(_acCobsCache.filter(c=>ids.includes(c.id)).map(c=>c.loja_id))];
+  if(lojas.length===1){_enviarFaturasLoja(lojas[0]);return;}
+  // várias lojas: o navegador só deixa abrir uma janela por clique — uma linha com botão para cada loja
+  document.getElementById('ef-lista-ov')?.remove();
+  const ov=document.createElement('div');ov.id='ef-lista-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick=e=>{if(e.target===ov)ov.remove();};
+  const linhas=lojas.map(id=>{const x=_efLink(id);return`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
+    <div><div style="font-weight:700;color:var(--text);font-size:13px">${_escHtml(x.nome)}</div><div style="font-size:11px;color:var(--text3)">${x.qtd} fatura${x.qtd>1?'s':''} em aberto · ${x.tel?`${x.tel.rotulo}${x.tel.fixo?' (fixo, pode não ter WhatsApp)':''}`:'sem WhatsApp cadastrado'}</div></div>
+    ${x.url?`<a href="${x.url}" target="_blank" rel="noopener" onclick="this.style.opacity='.5'" style="background:#1A56DB;color:#fff;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap">Abrir WhatsApp</a>`:'<span style="font-size:12px;color:#ef4444;font-weight:700">Sem Telefone</span>'}</div>`;}).join('');
+  ov.innerHTML=`<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;width:100%;max-width:520px;max-height:80vh;overflow:auto">
+    <div style="font-size:15px;font-weight:800;color:var(--text);margin-bottom:4px">Enviar Faturas</div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:8px">Uma mensagem por loja, com todas as faturas em aberto dela. Nada é enviado sozinho: o WhatsApp abre e você aperta enviar.</div>
+    ${linhas}
+    <div style="text-align:right;margin-top:12px"><button onclick="document.getElementById('ef-lista-ov').remove()" style="background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Fechar</button></div></div>`;
+  document.body.appendChild(ov);
+}
 function _acToggleAll(checked){document.querySelectorAll('.ac-cb').forEach(cb=>cb.checked=checked);}
 
 // Congela o valor com multa/juros no momento da aprovação (valor_pago_final)
