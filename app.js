@@ -544,14 +544,13 @@ function _diasAtrasoFatura(vencYMD){
 const FATURA_MULTA_PCT=0.05,FATURA_MULTA_MIN=5,FATURA_JUROS_DIA=0.003;
 // isento = cobrancas_lojas.encargos_isentos_em preenchido (2026-11-20): fatura
 // sem multa e juros por decisão do ADM; segue vencida, mas no valor original.
+// SEM MULTA E JUROS (2026-12, pacote fatura_sem_multa_juros): fatura vencida continua vencida (diasAtraso,
+// aviso e vencimento em vermelho), mas o valor a pagar é SEMPRE o original — Total A Pagar, card da loja,
+// WhatsApp, A Aprovar e valor_pago_final na aprovação. As constantes acima ficam só como histórico.
 function _calcularJurosMultaFatura(valorOriginal,vencYMD,isento){
   const diasAtraso=Math.max(0,_diasAtrasoFatura(vencYMD));
   const valOrig=parseFloat(valorOriginal)||0;
-  if(isento)return{diasAtraso,multa:0,juros:0,taxaFixa:0,valorAtualizado:Math.round(valOrig*100)/100,isento:true};
-  if(diasAtraso<=0)return{diasAtraso:0,multa:0,juros:0,taxaFixa:0,valorAtualizado:Math.round(valOrig*100)/100};
-  const multa=Math.max(Math.round(valOrig*FATURA_MULTA_PCT*100)/100,FATURA_MULTA_MIN);
-  const juros=Math.round(valOrig*FATURA_JUROS_DIA*diasAtraso*100)/100;
-  return{diasAtraso,multa,juros,taxaFixa:0,valorAtualizado:Math.round((valOrig+multa+juros)*100)/100};
+  return{diasAtraso,multa:0,juros:0,taxaFixa:0,valorAtualizado:Math.round(valOrig*100)/100,...(isento?{isento:true}:{})};
 }
 // Carrega a(s) cobrança(s) pendente(s) da loja logada e escolhe a mais
 // urgente (maior atraso) pra representar no botão "Criar Entrega" e no
@@ -12713,8 +12712,7 @@ function _renderFaturasAbertasCard(pendentes,nomeLoja){
         <div><div style="${lbl}">Vencimento Mais Antigo</div><div style="font-size:14px;font-weight:600;color:${vencida?'#ef4444':'var(--text)'}">${vencTxt(g.maisAntiga)}</div></div>
       </div>
       <div style="${lbl}">Total Em Aberto</div>
-      <div style="font-size:28px;font-weight:800;color:${vencida?'#dc2626':'#1A56DB'};margin-bottom:${g.enc>0?'2px':'16px'}">${fmt(g.atual)} <span style="font-size:15px;font-weight:600;color:var(--text3)">· ${entTxt(g.ent)}</span></div>
-      ${g.enc>0?`<div style="font-size:12px;color:var(--text3);margin-bottom:16px">Original ${fmt(g.orig)} + Multa E Juros ${fmt(g.enc)}</div>`:''}
+      <div style="font-size:28px;font-weight:800;color:${vencida?'#dc2626':'#1A56DB'};margin-bottom:16px">${fmt(g.atual)} <span style="font-size:15px;font-weight:600;color:var(--text3)">· ${entTxt(g.ent)}</span></div>
       ${porLoja}
       <button onclick="verFaturaCobranca('${g.maisAntiga.c.id}')" style="background:#6366f1;color:#fff;border:none;border-radius:8px;padding:9px 20px;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('file-text',16,'btn-ico')}Ver Fatura Mais Antiga</button>
       ${g.qtd>1?`<div style="font-size:12px;color:var(--text3);margin-top:8px">As Demais Estão No Histórico Abaixo, Cada Uma Com O Seu Ver Fatura.</div>`:''}
@@ -14742,14 +14740,13 @@ async function _buscarCobrancasPendentes(){
         const vencYMD=_faturaVencimentoYMD(c);
         const {diasAtraso,multa,juros,valorAtualizado}=_calcularJurosMultaFatura(c.valor_total,vencYMD,c.encargos_isentos_em);
         const vencida=diasAtraso>=1;
-        const detalheVencida=`+multa R$ ${multa.toFixed(2)} +juros R$ ${juros.toFixed(2)}`;
         return`<tr id="cob-row-${c.id}">
         <td><input type="checkbox" class="ac-cb" value="${c.id}" style="width:16px;height:16px;cursor:pointer"/></td>
         <td style="font-weight:600;color:var(--text)">${_escHtml(loja.nome||'—')}${loja.tipo_cobranca==='credito'?' <span style="background:#dbeafe;color:#1d4ed8;padding:1px 8px;border-radius:20px;font-size:10px;font-weight:700;margin-left:4px">Crédito</span>':''}</td>
         <td style="font-size:12px;color:var(--text2)">${formatarDataBR(c.data_inicio)} – ${formatarDataBR(c.data_fim)}</td>
         <td style="font-size:12px;color:${vencida?'#ef4444':'var(--text2)'};font-weight:${vencida?'700':'400'}">${formatarDataBR(vencYMD)}${vencida?` (${diasAtraso}d)`:''}</td>
         <td>${c.qtd_pedidos||'—'}</td>
-        <td style="font-weight:700;color:${vencida?'#dc2626':'#1A56DB'}">R$ ${(vencida?valorAtualizado:(parseFloat(c.valor_total)||0)).toFixed(2)}${vencida?`<div style="font-size:10px;font-weight:600;color:#dc2626">orig. R$ ${(parseFloat(c.valor_total)||0).toFixed(2)} ${detalheVencida}</div>`:''}</td>
+        <td style="font-weight:700;color:${vencida?'#dc2626':'#1A56DB'}">R$ ${(vencida?valorAtualizado:(parseFloat(c.valor_total)||0)).toFixed(2)}</td>
         <td style="font-size:12px;color:var(--text3)">${formatarDataHora(c.created_at)}</td>
         <td style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="_aprovarCobrancaUnica('${c.id}')" style="background:#10b981;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('check',16,'btn-ico')}Aprovar</button><button onclick="verFaturaCobranca('${c.id}')" style="background:#6366f1;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('file-text',16,'btn-ico')}Ver Fatura</button><button onclick="recusarCobranca('${c.id}')" style="background:#ef4444;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">${_icone('x',16,'btn-ico')}Recusar</button></td>
       </tr>`;}).join('')}</tbody>
@@ -14906,7 +14903,6 @@ async function verFaturaCobranca(cobId){
       </div>
       <div style="text-align:right;min-width:140px">
         <div style="font-size:10px;font-weight:700;color:#9ca3af;letter-spacing:1px;text-transform:uppercase;margin-bottom:10px">${jaPago?'Total Pago':'Total A Pagar'}</div>
-        ${faturaVencida?`<div style="font-size:13px;color:#9ca3af;text-decoration:line-through">R$ ${valorOriginalFatura.toFixed(2)}</div>`:''}
         <div style="font-size:30px;font-weight:800;color:${jaPago?'#059669':faturaVencida?'#dc2626':'#1A56DB'};line-height:1">R$ ${valorFinalExibido.toFixed(2)}</div>
       </div>
     </div>
@@ -14930,13 +14926,6 @@ async function verFaturaCobranca(cobId){
         <tfoot><tr style="background:#f8faff;border-top:2px solid #dbeafe"><td colspan="3" style="padding:14px 12px;font-weight:700;color:#1A56DB;text-align:right;font-size:14px;letter-spacing:.3px">Total</td><td style="padding:14px 12px;font-weight:800;color:#1A56DB;text-align:right;font-size:20px">R$ ${valorOriginalFatura.toFixed(2)}</td></tr></tfoot>
       </table>
     </div>
-    ${faturaVencida?`<div style="padding:18px 32px;background:#fef2f2;border-bottom:1px solid #e5e7eb">
-      <div style="font-size:10px;font-weight:700;color:#b91c1c;letter-spacing:1px;text-transform:uppercase;margin-bottom:12px">⚠️ Fatura vencida há ${diasAtraso} dia${diasAtraso>1?'s':''} — juros e multa aplicados</div>
-      <div style="display:flex;justify-content:space-between;font-size:13px;color:#7f1d1d;padding:3px 0"><span>Valor Original</span><span>R$ ${valorOriginalFatura.toFixed(2)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-size:13px;color:#7f1d1d;padding:3px 0"><span>Multa (5%, Mínimo R$ 5,00)</span><span>R$ ${multa.toFixed(2)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-size:13px;color:#7f1d1d;padding:3px 0"><span>Juros (0,3%/dia × ${diasAtraso}d)</span><span>R$ ${juros.toFixed(2)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;color:#b91c1c;border-top:1px solid #fecaca;margin-top:6px;padding-top:6px"><span>Total Atualizado</span><span>R$ ${valorAtualizado.toFixed(2)}</span></div>
-    </div>`:''}
     <div style="background:#fff;padding:14px 32px;border-top:1px solid #e5e7eb;text-align:center">
       <div style="color:#111111;font-weight:700;font-size:12px;letter-spacing:.3px">#LetsGoDelivery &nbsp;&nbsp; #CadaKmUmSonho &nbsp;&nbsp; #ObrigadoPelaParceria</div>
     </div>
