@@ -14792,8 +14792,10 @@ async function _renderHistoricoCobrancas(inicio,fim){
 }
 
 // ---- Enviar Faturas (WhatsApp) ----
-// Só abre o WhatsApp com o texto pronto: quem envia é você. Sem emoji, cada item numa linha.
-// Valor de cada fatura = o mesmo da linha do Aprovar Faturas (vencida usa a mesma conta da tela).
+// Só abre o WhatsApp com o texto pronto: quem envia é você. Nada é gravado. Sem emoji, sem texto de vencimento.
+// Agrupado por NÚMERO (2026-12, pacote enviar_faturas_por_numero): lojas com o mesmo WhatsApp saem numa mensagem
+// só, organizada por dia (crescente); lojas com números diferentes continuam em mensagens separadas.
+// Valor de cada fatura = o mesmo da linha do Aprovar Faturas.
 let _acCobsCache=[];
 function _efMoeda(v){const [i,c]=(Math.round((parseFloat(v)||0)*100)/100).toFixed(2).split('.');return 'R$ '+i.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+c;}
 // Telefone da loja para o WhatsApp: celular (WhatsApp Financeiro) e, se vazio, telefone (WhatsApp Da Loja).
@@ -14806,67 +14808,90 @@ function _efTelefoneLoja(loja){
   }
   return null;
 }
-function _efMensagem(lojaNome,faturas){
+// Chave do grupo: o número de WhatsApp; loja sem número fica sozinha.
+function _efChave(c){const t=_efTelefoneLoja(c.lojas);return t?t.numero:'sem:'+c.loja_id;}
+// "DONA FRANGA - RP" → "Dona Franga" (sem a cidade do fim; "da/de/do/e" minúsculos).
+const _EF_MINUSC=new Set(['da','de','do','das','dos','e']);
+function _efNomeCurto(nome){
+  return String(nome||'').trim().replace(/\s+-\s+[A-Za-z]{2}$/,'').trim().toLowerCase().split(/\s+/)
+    .map((p,i)=>i>0&&_EF_MINUSC.has(p)?p:p.charAt(0).toUpperCase()+p.slice(1)).join(' ');
+}
+const _EF_DIAS=['Domingo','Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado'];
+function _efTituloDia(ymd){const [y,m,d]=String(ymd).slice(0,10).split('-').map(Number);return `*${_EF_DIAS[new Date(Date.UTC(y,m-1,d)).getUTCDay()]}, ${formatarDataBR(ymd)}*`;}
+function _efCentavos(c){
+  const r=_calcularJurosMultaFatura(c.valor_total,_faturaVencimentoYMD(c),c.encargos_isentos_em);
+  return Math.round((r.diasAtraso>=1?r.valorAtualizado:(parseFloat(c.valor_total)||0))*100);
+}
+// Nome de cada loja na mensagem; se dois nomes curtos empatarem, leva a cidade entre parênteses.
+function _efNomes(faturas){
+  const nomes={},cont={};
+  for(const c of faturas){nomes[c.loja_id]=String(c.lojas?.nome||'').trim();}
+  for(const id in nomes){const k=_efNomeCurto(nomes[id]);cont[k]=(cont[k]||0)+1;}
+  const out={};
+  for(const id in nomes){const k=_efNomeCurto(nomes[id]);const cid=(nomes[id].match(/-\s+([A-Za-z]{2})$/)||[])[1];out[id]=cont[k]>1&&cid?`${k} (${cid.toUpperCase()})`:k;}
+  return out;
+}
+function _efMensagem(faturas){
   const base=location.origin+location.pathname;
-  const L=[];
-  L.push('Olá, tudo bem?');
-  L.push(faturas.length>1?`Seguem as faturas da ${lojaNome}:`:`Segue a fatura da ${lojaNome}:`);
-  let soma=0;
-  for(const c of faturas){
-    const vencYMD=_faturaVencimentoYMD(c);
-    const r=_calcularJurosMultaFatura(c.valor_total,vencYMD,c.encargos_isentos_em);
-    const valor=r.diasAtraso>=1?r.valorAtualizado:(parseFloat(c.valor_total)||0);
-    soma+=valor;
-    L.push('');
-    L.push(`Período: ${formatarDataBR(c.data_inicio)} a ${formatarDataBR(c.data_fim)}`);
-    L.push(`Entregas: ${parseInt(c.qtd_pedidos,10)||0}`);
-    L.push(`Total: ${_efMoeda(valor)}`);
-    L.push(r.diasAtraso>=1?`Vencida em ${formatarDataBR(vencYMD)}`:`Vencimento: ${formatarDataBR(vencYMD)}`);
-    L.push(`Ver a fatura completa: ${base}?fatura=${c.id}`);
+  const nome=_efNomes(faturas);
+  const dias={};
+  for(const c of faturas){const k=String(c.data_fim||c.data_inicio||'').slice(0,10);(dias[k]=dias[k]||[]).push(c);}
+  const L=['Olá, tudo bem?','Seguem as faturas em aberto:'];
+  const porLoja={};let geral=0;
+  for(const dia of Object.keys(dias).sort()){
+    const fs=dias[dia].sort((a,b)=>nome[a.loja_id].localeCompare(nome[b.loja_id],'pt-BR')||String(a.created_at).localeCompare(String(b.created_at)));
+    L.push('',_efTituloDia(dia));
+    let doDia=0;
+    for(const c of fs){
+      const v=_efCentavos(c),n=parseInt(c.qtd_pedidos,10)||0;
+      doDia+=v;porLoja[c.loja_id]=(porLoja[c.loja_id]||0)+v;
+      // fatura de mais de um dia (semanal) fica no dia em que o período termina, com o período ao lado
+      const ini=String(c.data_inicio||'').slice(0,10);
+      const per=ini&&ini!==dia?` (de ${formatarDataBR(ini).slice(0,5)} a ${formatarDataBR(dia).slice(0,5)})`:'';
+      L.push(`${nome[c.loja_id]}: ${n} entrega${n===1?'':'s'}, ${_efMoeda(v/100)}${per}`);
+      L.push(`Ver a fatura: ${base}?fatura=${c.id}`);
+    }
+    geral+=doDia;
+    L.push(`Total do dia: ${_efMoeda(doDia/100)}`);
   }
-  if(faturas.length>1){L.push('');L.push(`Total geral: ${_efMoeda(soma)}`);}
-  L.push('');
-  L.push('Pix (CNPJ): 54.039.529/0001-48');
-  L.push('Depois de pagar, é só enviar o comprovante por aqui.');
-  L.push('Qualquer dúvida, fico à disposição.');
-  L.push('');
-  L.push('#CadaKmUmSonho #ObrigadoPelaParceria');
-  L.push("Let's Go Delivery Tecnologia");
+  L.push('','Total por loja');
+  for(const id of Object.keys(porLoja).sort((a,b)=>nome[a].localeCompare(nome[b],'pt-BR')))L.push(`${nome[id]}: ${_efMoeda(porLoja[id]/100)}`);
+  L.push(`TOTAL GERAL: ${_efMoeda(geral/100)}`);
+  L.push('','Pix (CNPJ): 54.039.529/0001-48','Depois de pagar, é só enviar o comprovante por aqui.','Qualquer dúvida, fico à disposição.');
+  L.push('','#CadaKmUmSonho #ObrigadoPelaParceria',"Let's Go Delivery Tecnologia.");
   return L.join('\n');
 }
-// Faturas pendentes da loja, da mais antiga para a mais nova.
-function _efFaturasDaLoja(lojaId){
-  return _acCobsCache.filter(c=>c.loja_id===lojaId).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+// Todas as faturas pendentes das lojas que usam esse número.
+function _efLinkGrupo(chave){
+  const fats=_acCobsCache.filter(c=>_efChave(c)===chave);if(!fats.length)return null;
+  const tel=_efTelefoneLoja(fats[0].lojas);
+  const nm=_efNomes(fats);const lojas=[...new Set(fats.map(c=>c.loja_id))].map(id=>nm[id]).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  return{lojas,tel,qtd:fats.length,url:tel?`https://wa.me/${tel.numero}?text=${encodeURIComponent(_efMensagem(fats))}`:null};
 }
-function _efLink(lojaId){
-  const fats=_efFaturasDaLoja(lojaId);if(!fats.length)return null;
-  const loja=fats[0].lojas||{};
-  const tel=_efTelefoneLoja(loja);
-  const nome=String(loja.nome||'').trim();
-  return{nome,tel,qtd:fats.length,url:tel?`https://wa.me/${tel.numero}?text=${encodeURIComponent(_efMensagem(nome,fats))}`:null};
-}
+// Botão da linha: abre o WhatsApp do número desta loja, com as faturas de todas as lojas desse número.
 function _enviarFaturasLoja(lojaId){
-  const x=_efLink(lojaId);
-  if(!x){showNotif('Atenção','Nenhuma Fatura Pendente Desta Loja','var(--yellow)');return;}
-  if(!x.tel){showNotif('Loja Sem WhatsApp',`${x.nome}: Preencha WhatsApp Financeiro Ou WhatsApp Da Loja No Cadastro`,'var(--yellow)');return;}
+  const c=_acCobsCache.find(x=>x.loja_id===lojaId);
+  if(!c){showNotif('Atenção','Nenhuma Fatura Pendente Desta Loja','var(--yellow)');return;}
+  const x=_efLinkGrupo(_efChave(c));
+  if(!x.tel){showNotif('Loja Sem WhatsApp',`${x.lojas.join(', ')}: Preencha WhatsApp Financeiro Ou WhatsApp Da Loja No Cadastro`,'var(--yellow)');return;}
   window.open(x.url,'_blank','noopener');
 }
 function _enviarFaturasSelecionadas(){
   const ids=[...document.querySelectorAll('.ac-cb:checked')].map(cb=>cb.value);
   if(!ids.length){showNotif('Atenção','Selecione Ao Menos Uma Fatura','var(--yellow)');return;}
-  const lojas=[...new Set(_acCobsCache.filter(c=>ids.includes(c.id)).map(c=>c.loja_id))];
-  if(lojas.length===1){_enviarFaturasLoja(lojas[0]);return;}
-  // várias lojas: o navegador só deixa abrir uma janela por clique — uma linha com botão para cada loja
+  const chaves=[...new Set(_acCobsCache.filter(c=>ids.includes(c.id)).map(_efChave))];
+  if(chaves.length===1){const x=_efLinkGrupo(chaves[0]);if(x.url){window.open(x.url,'_blank','noopener');return;}}
+  // vários números: o navegador só deixa abrir uma janela por clique — um botão Abrir WhatsApp por número
   document.getElementById('ef-lista-ov')?.remove();
   const ov=document.createElement('div');ov.id='ef-lista-ov';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
   ov.onclick=e=>{if(e.target===ov)ov.remove();};
-  const linhas=lojas.map(id=>{const x=_efLink(id);return`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
-    <div><div style="font-weight:700;color:var(--text);font-size:13px">${_escHtml(x.nome)}</div><div style="font-size:11px;color:var(--text3)">${x.qtd} fatura${x.qtd>1?'s':''} em aberto · ${x.tel?`${x.tel.rotulo}${x.tel.fixo?' (fixo, pode não ter WhatsApp)':''}`:'sem WhatsApp cadastrado'}</div></div>
+  const linhas=chaves.map(ch=>{const x=_efLinkGrupo(ch);return`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
+    <div><div style="font-weight:700;color:var(--text);font-size:13px">${_escHtml(x.lojas.join(', '))}</div><div style="font-size:11px;color:var(--text3)">${x.qtd} fatura${x.qtd>1?'s':''} em aberto · ${x.tel?`${x.tel.rotulo} final ${x.tel.numero.slice(-4)}${x.tel.fixo?' (fixo, pode não ter WhatsApp)':''}`:'sem WhatsApp cadastrado'}</div></div>
     ${x.url?`<a href="${x.url}" target="_blank" rel="noopener" onclick="this.style.opacity='.5'" style="background:#1A56DB;color:#fff;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap">Abrir WhatsApp</a>`:'<span style="font-size:12px;color:#ef4444;font-weight:700">Sem Telefone</span>'}</div>`;}).join('');
   ov.innerHTML=`<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;width:100%;max-width:520px;max-height:80vh;overflow:auto">
     <div style="font-size:15px;font-weight:800;color:var(--text);margin-bottom:4px">Enviar Faturas</div>
-    <div style="font-size:12px;color:var(--text2);margin-bottom:8px">Uma mensagem por loja, com todas as faturas em aberto dela. Nada é enviado sozinho: o WhatsApp abre e você aperta enviar.</div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:8px">Uma mensagem por número de WhatsApp, com as faturas em aberto de todas as lojas desse número. Nada é enviado sozinho: o WhatsApp abre e você aperta enviar.</div>
     ${linhas}
     <div style="text-align:right;margin-top:12px"><button onclick="document.getElementById('ef-lista-ov').remove()" style="background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Fechar</button></div></div>`;
   document.body.appendChild(ov);
