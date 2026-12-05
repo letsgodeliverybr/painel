@@ -2475,19 +2475,24 @@ function _toggleSenhaVisivel(inputId,btn){
   const el=document.getElementById(inputId);if(!el)return;
   if(el.type==='password'){el.type='text';btn.innerHTML=_icone('eye-off',16);}else{el.type='password';btn.innerHTML=_icone('eye',16);}
 }
-// Senha do login do PAINEL (2026-10-05): o login de produção confere
-// usuarios_painel.senha, não o Auth — trocar só no Auth não mudava a senha
-// de entrada. Grava nos dois: primeiro no Auth (se a conta existir lá) e
-// depois em usuarios_painel. Conta sem usuário no Auth (criada direto em
-// usuarios_painel) não bloqueia mais a troca.
-async function _redefinirSenhaPainel(email,novaSenha,filtroUsuarios){
-  const resAuth=await _redefinirSenhaAuth(email,novaSenha);
-  const semAuth=!resAuth.ok&&/não encontrado/i.test(resAuth.error||'');
-  if(!resAuth.ok&&!semAuth)return resAuth;
-  const r=await dbPatch('usuarios_painel',{senha:novaSenha},`${filtroUsuarios}&select=id`);
-  if(r===null)return{ok:false,error:'Senha Do Painel Não Foi Atualizada.'};
-  if(!r.length)return{ok:false,error:'Nenhum Login Do Painel Encontrado Para Atualizar.'};
-  return{ok:true,semAuth};
+// Senha do login do PAINEL (2026-12): o ADM redefine pela função do banco
+// admin_redefinir_senha, que grava o hash em usuarios_painel e a mesma senha
+// no Supabase Auth (conta de mesmo id ou e-mail), com log senha_redefinida_adm.
+// Antes passava pela Edge Function admin-reset-senha, que lista os usuários do
+// Auth (falhava: "Falha ao buscar usuários Auth", e só lia os 1000 primeiros),
+// e gravava a senha em texto, que não vale nas contas já migradas para hash.
+// alvo: {loja_id} (Editar Loja: todos os logins da loja, como antes) ou {usuario_id}.
+// Mesma regra da troca obrigatória e do código de acesso: 8+ e não só números.
+function _senhaFortePainel(s){return String(s||'').length>=8&&/[^0-9]/.test(String(s||''));}
+async function _redefinirSenhaPainel(email,novaSenha,alvo){
+  if(!_senhaFortePainel(novaSenha))return{ok:false,error:'A Senha Precisa Ter Pelo Menos 8 Caracteres E Não Pode Ser Só Números.'};
+  const args={p_nova_senha:novaSenha};
+  if(alvo&&alvo.usuario_id)args.p_usuario_id=alvo.usuario_id;
+  else if(alvo&&alvo.loja_id)args.p_loja_id=alvo.loja_id;
+  else return{ok:false,error:'Conta Não Informada.'};
+  const r=await _rpcRede('admin_redefinir_senha',args);
+  if(!r.ok)return{ok:false,error:_escHtml(r.msg)};
+  return{ok:true,contas:(r.data&&r.data.contas)||0,semAuth:((r.data&&r.data.contas_sem_auth)||0)>0};
 }
 async function _redefinirSenhaAuth(email,novaSenha){
   let sessao=null;
@@ -8303,9 +8308,9 @@ async function salvarEdicaoUsuario(userId){
   const emailOriginal=(emailEl?.getAttribute('data-original-email')||'').trim().toLowerCase();
   const novaSenha=document.getElementById('eu-nova-senha')?.value||'';
   if(novaSenha){
-    if(novaSenha.length<6){if(fb)fb.innerHTML='<span style="color:#ef4444">Nova Senha Precisa Ter No Mínimo 6 Caracteres.</span>';return;}
+    if(!_senhaFortePainel(novaSenha)){if(fb)fb.innerHTML='<span style="color:#ef4444">Nova Senha Precisa Ter Pelo Menos 8 Caracteres E Não Pode Ser Só Números.</span>';return;}
     if(fb)fb.innerHTML='<span style="color:var(--text3)">Atualizando Senha…</span>';
-    const resSenha=await _redefinirSenhaPainel(emailOriginal,novaSenha,`?id=eq.${userId}`);
+    const resSenha=await _redefinirSenhaPainel(emailOriginal,novaSenha,{usuario_id:userId});
     if(!resSenha.ok){if(fb)fb.innerHTML=`<span style="color:#ef4444">❌ Erro Ao Redefinir Senha: ${resSenha.error}</span>`;return;}
   }
   const update={nome:document.getElementById('eu-nome')?.value||'',email:document.getElementById('eu-email')?.value||'',perfil:document.getElementById('eu-perfil')?.value||'',ativo:document.getElementById('eu-ativo')?.value==='true',loja_id:document.getElementById('eu-loja-id')?.value||null};
@@ -11044,9 +11049,9 @@ async function salvarEdicaoLoja(lojaId){
   const emailOriginal=(document.getElementById('el-email')?.getAttribute('data-original-email')||'').trim().toLowerCase();
   const novaSenha=document.getElementById('el-nova-senha')?.value||'';
   if(novaSenha){
-    if(novaSenha.length<6){if(fb)fb.innerHTML='<div style="color:#ef4444;font-size:13px">Nova Senha Precisa Ter No Mínimo 6 Caracteres.</div>';return;}
+    if(!_senhaFortePainel(novaSenha)){if(fb)fb.innerHTML='<div style="color:#ef4444;font-size:13px">Nova Senha Precisa Ter Pelo Menos 8 Caracteres E Não Pode Ser Só Números.</div>';return;}
     if(fb)fb.innerHTML='<div style="color:var(--text2);font-size:13px">Atualizando Senha…</div>';
-    const resSenha=await _redefinirSenhaPainel(emailOriginal,novaSenha,`?loja_id=eq.${lojaId}&perfil=eq.loja`);
+    const resSenha=await _redefinirSenhaPainel(emailOriginal,novaSenha,{loja_id:lojaId});
     if(!resSenha.ok){if(fb)fb.innerHTML=`<div style="color:#ef4444;font-size:13px">❌ Erro Ao Redefinir Senha: ${resSenha.error}</div>`;return;}
   }
   if(fb)fb.innerHTML='<div style="color:var(--text2);font-size:13px">⏳ Salvando...</div>';
