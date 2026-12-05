@@ -18,6 +18,10 @@ const _integracaoCardapiowebUrl=new URLSearchParams(window.location.search).get(
 // entrar, abre o Ver Fatura uma vez. A leitura passa pela RLS: a loja só abre fatura dela.
 const _faturaIdUrl=new URLSearchParams(window.location.search).get('fatura');
 let _faturaUrlAberta=false;
+// Link PÚBLICO da fatura (?f=<código aleatório da fatura>, 2026-12): abre sem login, só leitura, pela RPC
+// fatura_publica (devolve só aquela fatura). Página fora de buscadores e sem mandar o link como Referer.
+const _faturaPublicaCodigo=(()=>{const v=new URLSearchParams(window.location.search).get('f');return v&&/^[A-Za-z0-9_-]{24}$/.test(v)?v:null;})();
+if(_faturaPublicaCodigo){try{for(const [n,c] of [['robots','noindex,nofollow,noarchive,nosnippet'],['googlebot','noindex,nofollow'],['referrer','no-referrer']]){const m=document.createElement('meta');m.name=n;m.content=c;document.head.appendChild(m);}}catch(e){}}
 function _abrirFaturaDaUrl(){
   if(_faturaUrlAberta||!currentPerfil||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(_faturaIdUrl||''))return;
   _faturaUrlAberta=true;
@@ -14984,7 +14988,7 @@ function _efMensagem(faturas){
       const ini=String(c.data_inicio||'').slice(0,10);
       const per=ini&&ini!==dia?` (de ${formatarDataBR(ini).slice(0,5)} a ${formatarDataBR(dia).slice(0,5)})`:'';
       L.push(`${nome[c.loja_id]}: ${n} entrega${n===1?'':'s'}, ${_efMoeda(v/100)}${per}`);
-      L.push(`Ver a fatura: ${base}?fatura=${c.id}`);
+      L.push(`Ver a fatura: ${c.codigo_publico?`${base}?f=${c.codigo_publico}`:`${base}?fatura=${c.id}`}`);
     }
     geral+=doDia;
     L.push(`Total do dia: ${_efMoeda(doDia/100)}`);
@@ -15085,6 +15089,27 @@ async function verFaturaCobranca(cobId){
   const cobRes=await db('cobrancas_lojas','GET',null,`?id=eq.${cobId}&select=*,lojas(nome,email,endereco,telefone)&limit=1`);
   const c=Array.isArray(cobRes)?cobRes[0]:null;
   if(!c){modal.innerHTML='<div style="background:#fff;border-radius:16px;padding:32px;text-align:center;color:#ef4444">Cobrança Não Encontrada</div>';return;}
+  const iniISO=c.data_inicio?`${c.data_inicio}T00:00:00`:'';
+  const fimISO=c.data_fim?`${c.data_fim}T23:59:59.999`:'';
+  let pedidosData=[];
+  if(c.loja_id&&iniISO&&fimISO){
+    // Paginado (_dbTodasLinhas) em vez de limit=500 fixo — uma loja com mais
+    // de 500 pedidos finalizados no período faturado tinha o excedente
+    // cortado da fatura silenciosamente. order=finalizado_em,id garante
+    // desempate determinístico entre páginas (finalizado_em pode repetir
+    // valor, ou vir null e cair no fallback por updated_at do OR abaixo).
+    pedidosData=await _dbTodasLinhas('pedidos',`?loja_id=eq.${c.loja_id}&status=eq.finalizado&od_teste=is.false&select=numero,finalizado_em,updated_at,endereco_entrega,endereco,taxa_entrega,gorjeta,distancia_km,com_retorno,retorno,preco_dinamico&or=(and(finalizado_em.gte.${iniISO},finalizado_em.lte.${fimISO}),and(finalizado_em.is.null,updated_at.gte.${iniISO},updated_at.lte.${fimISO}))&order=finalizado_em.asc,id.asc`);
+  }
+  const faixasLoja=await _getFaixasCobranca(c.loja_id);
+  modal.innerHTML=_faturaDocHtml(c,pedidosData,faixasLoja,f=>`    <div id="fatura-actions" style="padding:14px 24px;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid #e5e7eb;background:#fff">
+      <button onclick="document.getElementById('modal-fatura-cobranca').style.display='none'" style="padding:9px 20px;border:1px solid #d1d5db;border-radius:8px;background:#fff;color:#374151;font-size:13px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Fechar</button>
+      <button onclick="_imprimirFatura()" style="padding:9px 22px;border:none;border-radius:8px;background:#1A56DB;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('printer',16,'btn-ico')}Imprimir</button>
+      ${(currentPerfil==='loja'&&c.status==='pendente')?`<button onclick="_enviarComprovanteWhatsappFatura('${c.id}','${f.numFatura}','${(f.dataInicio+' – '+f.dataFim).replace(/'/g,"\\'")}',${f.faturaVencida?f.valorAtualizado:f.valorOriginalFatura})" style="padding:9px 22px;border:none;border-radius:8px;background:#25D366;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('send',16,'btn-ico')}Enviar Comprovante No WhatsApp Financeiro</button>`:''}
+    </div>`);
+  modal.onclick=e=>{if(e.target===modal)modal.style.display='none';};
+}
+// Documento da fatura (o mesmo no Ver Fatura do painel e no link público ?f=). acoes(f) = barra de botões.
+function _faturaDocHtml(c,pedidosData,faixasLoja,acoes){
   const loja=c.lojas||{};
   const lojaNome=loja.nome||'—';
   const lojaEndereco=loja.endereco||'';
@@ -15096,8 +15121,6 @@ async function verFaturaCobranca(cobId){
   // local de Brasília (confirmado via information_schema) — igual ao fix do
   // gráfico de Métricas, manda a string local pura, sem _inicioDiaBrasilia/
   // _fimDiaBrasilia (que somam/subtraem 3h presumindo uma coluna UTC).
-  const iniISO=c.data_inicio?`${c.data_inicio}T00:00:00`:'';
-  const fimISO=c.data_fim?`${c.data_fim}T23:59:59.999`:'';
   const numFatura=String(c.numero_fatura||'').padStart(7,'0');
   const hoje=new Date();
   const dataEmissao=formatarDataBR(hoje);
@@ -15105,16 +15128,6 @@ async function verFaturaCobranca(cobId){
   // — antes era só cosmético (hoje+2 dias, recalculado a cada visualização).
   const vencYMD=_faturaVencimentoYMD(c);
   const vencimento=formatarDataBR(vencYMD);
-  let pedidosData=[];
-  if(c.loja_id&&iniISO&&fimISO){
-    // Paginado (_dbTodasLinhas) em vez de limit=500 fixo — uma loja com mais
-    // de 500 pedidos finalizados no período faturado tinha o excedente
-    // cortado da fatura silenciosamente. order=finalizado_em,id garante
-    // desempate determinístico entre páginas (finalizado_em pode repetir
-    // valor, ou vir null e cair no fallback por updated_at do OR abaixo).
-    pedidosData=await _dbTodasLinhas('pedidos',`?loja_id=eq.${c.loja_id}&status=eq.finalizado&od_teste=is.false&select=numero,finalizado_em,updated_at,endereco_entrega,endereco,taxa_entrega,gorjeta,distancia_km,com_retorno,retorno,preco_dinamico&or=(and(finalizado_em.gte.${iniISO},finalizado_em.lte.${fimISO}),and(finalizado_em.is.null,updated_at.gte.${iniISO},updated_at.lte.${fimISO}))&order=finalizado_em.asc,id.asc`);
-  }
-  const faixasLoja=await _getFaixasCobranca(c.loja_id);
   const totalEntregas=pedidosData.length>0
     ?Math.round(pedidosData.reduce((acc,p)=>acc+(_calcTaxaLoja(p,faixasLoja)-(parseFloat(p.gorjeta)||0)),0)*100)/100
     :Math.round(((parseFloat(c.valor_total)||0)-(parseFloat(c.valor_diarias)||0))*100)/100;
@@ -15183,14 +15196,9 @@ async function verFaturaCobranca(cobId){
     <div style="background:#fff;padding:14px 32px;border-top:1px solid #e5e7eb;text-align:center">
       <div style="color:#111111;font-weight:700;font-size:12px;letter-spacing:.3px">#LetsGoDelivery &nbsp;&nbsp; #CadaKmUmSonho &nbsp;&nbsp; #ObrigadoPelaParceria</div>
     </div>
-    <div id="fatura-actions" style="padding:14px 24px;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid #e5e7eb;background:#fff">
-      <button onclick="document.getElementById('modal-fatura-cobranca').style.display='none'" style="padding:9px 20px;border:1px solid #d1d5db;border-radius:8px;background:#fff;color:#374151;font-size:13px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Fechar</button>
-      <button onclick="_imprimirFatura()" style="padding:9px 22px;border:none;border-radius:8px;background:#1A56DB;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('printer',16,'btn-ico')}Imprimir</button>
-      ${(currentPerfil==='loja'&&c.status==='pendente')?`<button onclick="_enviarComprovanteWhatsappFatura('${c.id}','${numFatura}','${(dataInicio+' – '+dataFim).replace(/'/g,"\\'")}',${faturaVencida?valorAtualizado:valorOriginalFatura})" style="padding:9px 22px;border:none;border-radius:8px;background:#25D366;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">${_icone('send',16,'btn-ico')}Enviar Comprovante No WhatsApp Financeiro</button>`:''}
-    </div>
+${acoes({numFatura,dataInicio,dataFim,faturaVencida,valorAtualizado,valorOriginalFatura})}
   </div>`;
-  modal.innerHTML=invoice;
-  modal.onclick=e=>{if(e.target===modal)modal.style.display='none';};
+  return invoice;
 }
 // wa.me com mensagem pré-preenchida (link direto, sem depender da API
 // Evolution/_evolutionSendText usada nos disparos automáticos do admin —
@@ -15392,6 +15400,67 @@ function _imprimirFatura(){
   const w=window.open('','_blank','width=860,height=720');
   w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Fatura — Let's Go Delivery</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:Inter,Arial,sans-serif;background:#f3f4f6;padding:24px}@media print{body{background:#fff;padding:0}}</style></head><body>${clone.outerHTML}</body></html>`);
   w.document.close();w.focus();setTimeout(()=>w.print(),600);
+}
+
+// ---- Fatura pública (?f=<código>) ----
+// Sem login: a RPC fatura_publica devolve só os campos desta fatura que o Ver Fatura usa (sem id, sem pedidos, sem
+// outras faturas) e tem limite de tentativas por IP. Valores pela mesma conta do Ver Fatura (sem multa nem juros).
+async function _iniciarFaturaPublica(codigo){
+  ['login-screen','app','rastreio-screen'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display='none';});
+  let box=document.getElementById('fatura-publica');
+  if(!box){box=document.createElement('div');box.id='fatura-publica';document.body.appendChild(box);}
+  box.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#f3f4f6;overflow-y:auto;padding:24px 12px;display:flex;justify-content:center;align-items:flex-start;font-family:Inter,Arial,sans-serif;color-scheme:light';
+  const aviso=(t,s)=>`<div style="background:#fff;border-radius:14px;padding:32px 28px;max-width:420px;text-align:center;border:1px solid #e5e7eb;margin-top:40px"><div style="font-size:17px;font-weight:800;color:#111;margin-bottom:8px">${t}</div><div style="font-size:13px;color:#6b7280">${s}</div></div>`;
+  box.innerHTML=aviso('Carregando fatura…','');
+  let r=null,limite=false;
+  try{
+    const resp=await fetch(`${SB_URL}/rest/v1/rpc/fatura_publica`,{method:'POST',headers:{apikey:SB_KEY,Authorization:`Bearer ${SB_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({p_codigo:codigo}),referrerPolicy:'no-referrer'});
+    if(resp.ok)r=await resp.json();
+    else{const e=await resp.json().catch(()=>null);limite=e?.hint==='limite_tentativas';}
+  }catch(e){}
+  if(limite){box.innerHTML=aviso('Muitas tentativas','Aguarde alguns minutos e abra o link de novo.');return;}
+  if(!r||!r.fatura){box.innerHTML=aviso('Fatura não encontrada','O link pode ter sido trocado. Peça um link novo à Let\'s Go Delivery.');return;}
+  const num=String(r.fatura.numero_fatura||'').padStart(7,'0');
+  document.title=`Fatura Nº ${num} — Let's Go Delivery`;
+  // sem pedidos, igual ao Ver Fatura de hoje (a busca de pedidos dele falha e ele usa o valor da fatura)
+  box.innerHTML=_faturaDocHtml(r.fatura,[],[],()=>`<div id="fatura-actions" style="padding:14px 24px;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid #e5e7eb;background:#fff">
+      <button id="fatura-pdf-btn" onclick="_faturaBaixarPdf()" style="padding:9px 22px;border:none;border-radius:8px;background:#1A56DB;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">Baixar fatura em PDF</button>
+    </div>`);
+}
+// PDF = a MESMA folha da impressão (_imprimirFatura): a fatura sem a barra de botões, no mesmo HTML/estilo da janela
+// de impressão (fundo branco do @media print), montada num iframe isolado — sem o tema escuro do painel.
+// html2pdf carregado só no clique, do cdnjs, com SRI. saida: undefined = baixa o arquivo; 'datauristring'/'blob' = devolve.
+const _H2P_URL='https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+const _H2P_SRI='sha384-Yv5O+t3uE3hunW8uyrbpPW3iw6/5/Y7HitWJBLgqfMoA36NogMmy+8wWZMpn3HWc';
+async function _faturaBaixarPdf(saida){
+  const doc=document.getElementById('fatura-doc');if(!doc)return;
+  const btn=document.getElementById('fatura-pdf-btn');if(btn){btn.disabled=true;btn.textContent='Gerando PDF…';}
+  const fr=document.createElement('iframe');
+  fr.style.cssText='position:fixed;left:0;top:0;width:820px;height:1200px;border:0;opacity:0;pointer-events:none;z-index:-1';
+  document.body.appendChild(fr);
+  let tirar=0;
+  try{
+    const clone=doc.cloneNode(true);clone.querySelector('#fatura-actions')?.remove();
+    const num=(doc.textContent.match(/Nº (\d+)/)||[])[1]||'';
+    const d=fr.contentDocument;d.open();
+    d.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="referrer" content="no-referrer"><title>Fatura — Let's Go Delivery</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:Inter,Arial,sans-serif;background:#fff;padding:0}</style></head><body>${clone.outerHTML}</body></html>`);
+    d.close();
+    await new Promise((ok,erro)=>{const sc=d.createElement('script');sc.src=_H2P_URL;sc.integrity=_H2P_SRI;sc.crossOrigin='anonymous';sc.referrerPolicy='no-referrer';sc.onload=ok;sc.onerror=()=>erro(new Error('html2pdf'));d.head.appendChild(sc);});
+    try{await d.fonts?.ready;}catch(e){}
+    // html2canvas não desenha o texto de caixas inline-flex (ficava o quadro do Pix vazio): no PDF vira flex com a
+    // largura do conteúdo — mesma aparência da impressão.
+    d.querySelectorAll('#fatura-doc *').forEach(el=>{if(el.style.display==='inline-flex'){el.style.display='flex';el.style.width='max-content';}});
+    // opções criadas DENTRO do iframe (o html2pdf confere "instanceof Array" com o Array do iframe)
+    const op=fr.contentWindow.JSON.parse(JSON.stringify({margin:[8,8,8,8],filename:`Fatura-${num}-LetsGoDelivery.pdf`,image:{type:'jpeg',quality:0.98},
+      html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff'},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy']}}));
+    const w=fr.contentWindow.html2pdf().set(op).from(d.getElementById('fatura-doc'));
+    if(saida)return await w.outputPdf(saida);
+    await w.save();tirar=8000; // dá tempo do navegador começar o download
+  }catch(e){
+    if(saida)throw e;
+    // sem a biblioteca (rede bloqueada): cai na impressão, onde dá para "Salvar como PDF"
+    _imprimirFatura();
+  }finally{setTimeout(()=>fr.remove(),tirar);if(btn){btn.disabled=false;btn.textContent='Baixar fatura em PDF';}}
 }
 
 let _configAba='cliente';
@@ -17965,6 +18034,11 @@ document.addEventListener('DOMContentLoaded',()=>{
 });
 
 document.addEventListener('DOMContentLoaded',()=>{
+  if(!_faturaPublicaCodigo)return;
+  _iniciarFaturaPublica(_faturaPublicaCodigo);
+});
+
+document.addEventListener('DOMContentLoaded',()=>{
   if(!_integracaoCardapiowebUrl)return;
   document.getElementById('login-screen').style.display='none';
   document.getElementById('integracao-cardapioweb-screen').style.display='flex';
@@ -17975,7 +18049,7 @@ document.addEventListener('DOMContentLoaded',()=>{
 try{const _u=JSON.parse(sessionStorage.getItem('lg_user')||'null');if(_u&&typeof _u==='object'&&'senha' in _u){delete _u.senha;sessionStorage.setItem('lg_user',JSON.stringify(_u));}}catch{}
 
 document.addEventListener('DOMContentLoaded',async()=>{
-  if(_rastreioIdUrl||_integracaoCardapiowebUrl)return;
+  if(_rastreioIdUrl||_integracaoCardapiowebUrl||_faturaPublicaCodigo)return;
   const sessao=sessionStorage.getItem('lg_user'),sessaoAuth=sessionStorage.getItem('lg_session');
   if(!sessao||!sessaoAuth)return;
   try{
