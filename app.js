@@ -5323,6 +5323,7 @@ function _fecharBannerLojaBoasVindas(){
   setTimeout(()=>el.remove(),800);
 }
 function renderMapaPage(){
+  _amModo=null;
   _sidebarBusca='';filterStatus='todos';_pedidosSelecionados=new Set();
   const _thMapa=currentPerfil==='loja'
     ?['Nº','Hora','Cliente','Coleta','Entrega','Entregador','KM','Taxa Cobrada','Logística','Onde Cobrar','Status']
@@ -6155,6 +6156,8 @@ function atualizarMarcadores(){
   const _motoboyPopupAbertoId=Object.keys(motoboyMarkers).find(id=>motoboyMarkers[id].isPopupOpen());
   // idem para o tooltip do capacete azul (oferta aguardando) com o mouse em cima
   const _motoboyTooltipAbertoId=Object.keys(motoboyMarkers).find(id=>motoboyMarkers[id].getTooltip()?.isOpen());
+  // idem para o balão do pedido (2026-12, alocar pelo mapa): sem isso ele fechava sozinho a cada 5 s
+  const _pedidoPopupAbertoId=Object.keys(pedidoMarkers).find(id=>pedidoMarkers[id].isPopupOpen());
   Object.values(motoboyMarkers).forEach(m=>map.removeLayer(m));Object.values(pedidoMarkers).forEach(m=>map.removeLayer(m));Object.values(lojaMarkers).forEach(m=>map.removeLayer(m));Object.values(coletaMarkers).forEach(m=>map.removeLayer(m));
   motoboyMarkers={};pedidoMarkers={};lojaMarkers={};coletaMarkers={};
   const lojasVisiveis=currentPerfil==='loja'
@@ -6196,13 +6199,14 @@ function atualizarMarcadores(){
   // Checagem de "ocupado" usa _pedidosAtivosGlobal (todas as lojas) — allPedidos
   // é filtrado pela loja atual quando currentPerfil==='loja', então um entregador
   // ocupado em OUTRA loja apareceria como disponível se checássemos só allPedidos.
-  const motoboysFiltrados=_estadoMotoboys===3?[]
+  const motoboysFiltrados=_amModo?allMotoboys:_estadoMotoboys===3?[]
     :_estadoMotoboys===1?allMotoboys.filter(e=>e.disponivel&&!_pedidosAtivosGlobal.some(p=>(p.motoboy_id===e.id||p.entregador_id===e.id)&&_statusAtivos.includes(p.status_detalhado||p.status)))
     :_estadoMotoboys===2?allMotoboys.filter(e=>_pedidosAtivosGlobal.some(p=>(p.motoboy_id===e.id||p.entregador_id===e.id)&&_statusAtivos.includes(p.status_detalhado||p.status)))
     :allMotoboys;
   motoboysFiltrados.forEach(e=>{const lat=e.lat,lng=e.lng;if(!lat||!lng)return;const temAtivo=_pedidosAtivosGlobal.some(p=>(p.motoboy_id===e.id||p.entregador_id===e.id)&&_statusAtivos.includes(p.status_detalhado||p.status));const _ofertas=(currentPerfil==='adm'||currentPerfil==='suporte')?(_ofertasAguardandoPorEntregador[e.id]||[]):[];const _temOferta=_ofertas.length>0;const cor=_temOferta?'#2563EB':temAtivo?'#EF4444':e.disponivel?'#10B981':'#475569';const corViseira=_temOferta?'#1e3a8a':temAtivo?'#991b1b':e.disponivel?'#065f46':'#1f2937';const _nr=(e.nome||'');const nome=(_nr.includes('@')?_nr.split('@')[0]:_nr.split(' ')[0])||'Moto';const svgHelmet=`<svg width="48" height="48" viewBox="0 0 248 243" xmlns="http://www.w3.org/2000/svg"><circle cx="124" cy="121" r="118" fill="none" stroke="white" stroke-width="2"/><g transform="translate(0,243) scale(0.1,-0.1)" stroke="none"><path fill="${cor}" d="M1375 2020 c322 -78 591 -300 702 -578 19 -48 41 -100 48 -117 22 -51 62 -195 85 -305 12 -58 35 -153 51 -213 46 -167 46 -175 0 -316 -49 -147 -105 -251 -183 -334 l-57 -61 -113 38 c-62 21 -189 67 -283 101 -149 55 -254 88 -440 140 -27 8 -97 24 -155 35 -58 11 -135 27 -172 35 -36 8 -139 18 -227 23 -175 9 -193 15 -205 73 -5 28 -33 86 -133 280 -146 281 -162 550 -48 788 25 51 55 106 66 123 19 26 20 33 9 71 -24 86 -24 84 7 90 15 2 117 28 226 56 327 84 428 101 592 97 100 -3 166 -10 230 -26z"/><path fill="${corViseira}" d="M836 1426 c-150 -65 -39 -337 188 -460 353 -192 863 -329 1121 -301 l67 7 -7 36 c-27 154 -119 530 -133 544 -4 4 -70 12 -147 18 -267 20 -557 62 -711 101 -43 11 -105 27 -137 35 -86 22 -212 32 -241 20z"/></g></svg>`;const icon=L.divIcon({html:`<div style="display:flex;flex-direction:column;align-items:center">${svgHelmet}<div style="background:rgba(0,0,0,0.55);color:white;font-size:10px;font-weight:700;padding:1px 4px;border-radius:4px;margin-top:2px;white-space:nowrap">${nome}</div></div>`,iconSize:[64,64],iconAnchor:[32,64],className:''});const _statusAtivosPop=['aceito','no_local','chegou_no_local','chegou_local','em_rota','chegou_destino','retornando'];const _ped=allPedidos.filter(p=>(p.motoboy_id===e.id||p.entregador_id===e.id)&&_statusAtivosPop.includes(p.status_detalhado||p.status));const _badges=_ped.map(p=>`<span onclick="map.closePopup();_irParaPedido('${p.id}')" style="display:inline-block;background:${getStatusCor(p)};color:#fff;font-size:11px;font-weight:700;padding:4px 10px;border-radius:20px;cursor:pointer;margin:2px 2px 0 0">#${p.numero||p.id?.substring(0,6)}</span>`).join('');const _cpfPopup=e.cpf&&currentPerfil==='adm'?`<div style="font-size:11px;color:#374151;margin-bottom:4px">🪪 ${e.cpf}</div>`:'';const _telPopup=e.telefone&&(currentPerfil==='adm'||currentPerfil==='suporte')?`<div style="font-size:11px;color:#374151;margin-bottom:${_ped.length?8:4}px">📞 <a href="https://wa.me/55${e.telefone.replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-weight:600;text-decoration:none">${e.telefone}</a></div>`:'';const _popupHtml=`<div style="font-family:Inter,sans-serif;background:#ffffff;color:#111827;padding:4px;min-width:180px;max-width:260px"><div style="font-weight:800;font-size:14px;color:#111827;margin-bottom:4px">${e.nome||'Motoboy'}</div>${_cpfPopup}${_telPopup}${_ped.length?`<div style="display:flex;flex-wrap:wrap;gap:4px">${_badges}</div>`:''}</div>`;motoboyMarkers[e.id]=L.marker([lat,lng],{icon}).addTo(map).bindPopup(_popupHtml,{maxWidth:280});if(_temOferta)motoboyMarkers[e.id].bindTooltip(`<div style="font-family:Inter,sans-serif;font-size:12px"><div style="font-weight:800;color:#1e3a8a;margin-bottom:2px">Oferta aguardando</div>${_ofertas.map(o=>`<div>#${_escHtml(o.numero)} · ${_escHtml(o.loja)}</div>`).join('')}</div>`,{direction:'top',offset:[0,-58]});});
   if(_motoboyTooltipAbertoId&&motoboyMarkers[_motoboyTooltipAbertoId]?.getTooltip())motoboyMarkers[_motoboyTooltipAbertoId].openTooltip();
   if(_motoboyPopupAbertoId&&motoboyMarkers[_motoboyPopupAbertoId])motoboyMarkers[_motoboyPopupAbertoId].openPopup();
+  _amAplicarNosCapacetes();
   allPedidos.forEach(p=>{if(!p.latitude||!p.longitude)return;const cor=getStatusCor(p),num=p.numero_loja||p.numero||p.id?.substring(0,4);const icon=L.divIcon({html:`<div style="display:flex;flex-direction:column;align-items:center"><div style="background:${cor};color:white;font-size:11px;font-weight:800;padding:4px 7px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.5);white-space:nowrap;border:2px solid white">#${num}</div><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid ${cor}"></div></div>`,iconSize:[50,30],iconAnchor:[25,30],className:''});const _lojaPopupNome=allLojas.find(l=>l.id===p.loja_id)?.nome||'';
 const _motoboyPopup=allMotoboys.find(mb=>mb.id===(p.motoboy_id||p.entregador_id));
 const _clienteNome=p.cliente_nome||p.cliente||'';
@@ -6210,12 +6214,13 @@ const _clienteEndereco=p.endereco_entrega||p.endereco||'';
 const _clienteTel=p.telefone||'';
 pedidoMarkers[p.id]=L.marker([p.latitude,p.longitude],{icon}).addTo(map).bindPopup(`<div style="font-family:Inter,sans-serif;min-width:180px;max-width:240px"><b style="font-size:13px">#${num}</b>${_lojaPopupNome?` <span style="font-size:11px;color:#6b7280">· ${_lojaPopupNome}</span>`:''}
 ${_clienteNome?`<div style="font-size:13px;font-weight:700;color:#111827;margin-top:6px">👤 ${_clienteNome}</div>`:''}${_clienteEndereco?`<div style="font-size:11px;color:#374151;margin-top:2px">📍 ${_clienteEndereco}</div>`:''}${p.telefone_0800?`<div style="font-size:11px;margin-top:2px">📞 ${_tel0800Html(p,'color:#1A56DB;font-weight:600;text-decoration:none')}</div>`:_clienteTel?`<div style="font-size:11px;margin-top:2px">📞 <a href="https://wa.me/55${_clienteTel.replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-weight:600;text-decoration:none">${_clienteTel}</a></div>`:''}
-<div style="margin-top:6px;padding-top:6px;border-top:1px solid #e5e7eb">${_motoboyPopup?`<div style="font-size:12px;font-weight:700;color:#111827">🛵 ${_motoboyPopup.nome||'—'}</div>${_motoboyPopup.telefone&&(currentPerfil==='adm'||currentPerfil==='suporte')?`<div style="font-size:11px;margin-top:2px">📞 <a href="https://wa.me/55${_motoboyPopup.telefone.replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-weight:600;text-decoration:none">${_motoboyPopup.telefone}</a></div>`:''}`:`<div style="font-size:11px;color:#f59e0b;font-weight:700">⏳ Aguardando Aceite</div>`}</div>`);
+<div style="margin-top:6px;padding-top:6px;border-top:1px solid #e5e7eb">${_motoboyPopup?`<div style="font-size:12px;font-weight:700;color:#111827">🛵 ${_motoboyPopup.nome||'—'}</div>${_motoboyPopup.telefone&&(currentPerfil==='adm'||currentPerfil==='suporte')?`<div style="font-size:11px;margin-top:2px">📞 <a href="https://wa.me/55${_motoboyPopup.telefone.replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-weight:600;text-decoration:none">${_motoboyPopup.telefone}</a></div>`:''}`:`<div style="font-size:11px;color:#f59e0b;font-weight:700">⏳ Aguardando Aceite</div>`}</div>${_amBlocoPopup(p)}`);
 const _endColetaNorm=(p.endereco_coleta||'').trim().toLowerCase();const _lojaColeta=allLojas.find(l=>l.id===p.loja_id);const _endLojaNorm=(_lojaColeta?.endereco||'').trim().toLowerCase();console.log('[COLETA] #'+num,{endereco_coleta:p.endereco_coleta,latitude_coleta:p.latitude_coleta,longitude_coleta:p.longitude_coleta,endColetaNorm:_endColetaNorm,endLojaNorm:_endLojaNorm,condicao:!!(_endColetaNorm&&_endColetaNorm!==_endLojaNorm)});if(_endColetaNorm&&_endColetaNorm!==_endLojaNorm){const _addColetaMarker=(lat,lng)=>{if(!map)return;console.log('[COLETA] adicionando pin preto #'+num,'em',lat,lng);const iconColeta=L.divIcon({html:`<div style="display:flex;flex-direction:column;align-items:center"><div style="background:#111827;color:white;font-size:11px;font-weight:800;padding:4px 7px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.7);white-space:nowrap;border:2px solid white">#${num}</div><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #111827"></div></div>`,iconSize:[50,30],iconAnchor:[25,30],className:''});coletaMarkers[p.id]=L.marker([lat,lng],{icon:iconColeta}).addTo(map).bindPopup(`<div style="font-family:Inter,sans-serif;min-width:160px"><b style="font-size:13px">#${num}</b> <span style="font-size:10px;background:#111827;color:white;padding:1px 5px;border-radius:3px;margin-left:4px">Coleta</span><br><span style="font-size:11px;color:#374151">${p.endereco_coleta}</span></div>`);};if(p.latitude_coleta&&p.longitude_coleta){_addColetaMarker(p.latitude_coleta,p.longitude_coleta);}else{const _ck=p.id+'|'+_endColetaNorm,_mem=_geoColetaMem[_ck];if(_mem&&_mem.lat){_addColetaMarker(_mem.lat,_mem.lng);}else if(_mem===undefined){_geoColetaMem[_ck]='buscando';const _mapSnap=map;geocodificarEndereco(p.endereco_coleta).then(geo=>{_geoColetaMem[_ck]=geo?{lat:geo.lat,lng:geo.lng}:false;if(!geo){console.warn('[COLETA] sem resultado geocoding para:',p.endereco_coleta);return;}dbPatch('pedidos',{latitude_coleta:geo.lat,longitude_coleta:geo.lng},`?id=eq.${p.id}&latitude_coleta=is.null`);if(map===_mapSnap)_addColetaMarker(geo.lat,geo.lng);}).catch(e=>{_geoColetaMem[_ck]=false;console.error('[COLETA] geocodificação falhou:',e);});}}}
 });
+  if(_pedidoPopupAbertoId&&pedidoMarkers[_pedidoPopupAbertoId])_amAbrirSemPan(pedidoMarkers[_pedidoPopupAbertoId]);
 }
 
-function selecionarPedido(id){selectedPedidoId=selectedPedidoId===id?null:id;renderPedidosLista();if(selectedPedidoId){const p=allPedidos.find(x=>x.id===selectedPedidoId);if(map&&p&&p.latitude&&p.longitude)map.setView([p.latitude,p.longitude],15,{animate:true});}}
+function selecionarPedido(id){selectedPedidoId=selectedPedidoId===id?null:id;renderPedidosLista();if(selectedPedidoId){const p=allPedidos.find(x=>x.id===selectedPedidoId);if(map&&p&&p.latitude&&p.longitude){map.setView([p.latitude,p.longitude],15,{animate:true});const _sid=selectedPedidoId;setTimeout(()=>{if(selectedPedidoId===_sid)pedidoMarkers[_sid]?.openPopup();},400);}}}
 function fecharDetalhe(){selectedPedidoId=null;renderPedidosLista();}
 function _irParaPedido(id){selecionarPedido(id);setTimeout(()=>destacarMarcador(id),450);}
 function _irParaPedidoHistorico(numero){goTab('pedidos');setTimeout(()=>{const el=document.getElementById('fp-numero');if(el){el.value=numero;_buscarPedidosAdmin();}},800);}
@@ -6230,6 +6235,136 @@ function destacarMarcador(id){
     if(++tick>=6){clearInterval(t);inner.style.transform='';inner.style.transition='';el.style.zIndex='';}
   },200);
 }
+
+// ---- Alocar entregador pelo mapa (2026-12, pacote alocar_pelo_mapa) ----
+// Modo de escolha ligado pelo balão do pedido. Só escolhe o entregador no mapa: quem aloca é alocarMotoboy(),
+// a mesma função do ícone do card, com todas as travas dela (e as do banco). Os apagados aqui são só aviso
+// visual com o dado em memória; ao clicar num capacete a contagem é relida do banco.
+let _amModo=null; // {pedidoId,entId,raioKm,idsBloq,limLoja,latC,lngC,fresco:{id:{total,loja}|null}}
+function _amPedido(){return _amModo?allPedidos.find(x=>x.id===_amModo.pedidoId):null;}
+function _amAbrirSemPan(m){const pp=m?.getPopup?.();if(!pp)return;const a=pp.options.autoPan;pp.options.autoPan=false;m.openPopup();pp.options.autoPan=a;}
+function _amContagem(id){
+  const f=_amModo?.fresco?.[id];if(f)return f;
+  const p=_amPedido();
+  const at=x=>(x.motoboy_id===id||x.entregador_id===id)&&STATUS_ATIVOS_ENTREGA.includes(x.status_detalhado||x.status);
+  return{total:_pedidosAtivosGlobal.filter(at).length,loja:allPedidos.filter(x=>x.loja_id===p?.loja_id&&at(x)).length};
+}
+// Por que esse entregador não pode receber este pedido (null = pode).
+function _amMotivo(e,c){
+  const p=_amPedido();if(!e||!p)return'Entregador fora do mapa';
+  if((p.motoboy_id===e.id||p.entregador_id===e.id)&&p.status!=='pronto')return'Já está com este pedido';
+  if(e.status==='bloqueado')return'Bloqueado na plataforma';
+  if(_amModo.idsBloq.has(e.id))return'Bloqueado por esta loja';
+  if(e.disponivel!==true)return'Offline: está desligado no app';
+  if(c.total>=LIMITE_PEDIDOS_ALOCACAO_MANUAL)return`Sem espaço: já tem ${c.total} de ${LIMITE_PEDIDOS_ALOCACAO_MANUAL} pedidos na mão`;
+  if(c.loja>=_amModo.limLoja)return`Sem espaço nesta loja: já tem ${c.loja} de ${_amModo.limLoja} pedidos dela`;
+  return null;
+}
+function _amBlocoPopup(p){
+  const B=(txt,fn,cor,dis)=>`<button ${dis?'disabled':''} onclick="${fn}" style="width:100%;margin-top:6px;background:${dis?'#9ca3af':cor};color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:${dis?'not-allowed':'pointer'};font-family:Inter,sans-serif">${txt}</button>`;
+  const cancelar=`<button onclick="_amSair()" style="width:100%;margin-top:6px;background:#fff;color:#374151;border:1px solid #d1d5db;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Cancelar</button>`;
+  const caixa=h=>`<div class="am-bloco" style="margin-top:8px;padding-top:8px;border-top:1px solid #e5e7eb">${h}</div>`;
+  if(!_amModo||_amModo.pedidoId!==p.id)return caixa(B('Alocar entregador',`_amIniciar('${p.id}')`,'#1A56DB'));
+  if(!_amModo.entId)return caixa(`<div style="font-size:12px;font-weight:800;color:#1A56DB">Escolha o entregador no mapa</div><div style="font-size:11px;color:#374151;margin-top:2px">Clique num capacete. Apagado = não pode receber este pedido (clique para ver o motivo).</div>${cancelar}`);
+  const e=allMotoboys.find(x=>x.id===_amModo.entId);
+  const carregando=_amModo.fresco[_amModo.entId]===null;
+  const c=_amContagem(_amModo.entId),mot=_amMotivo(e,c);
+  const dist=(e&&_amModo.latC!=null&&e.lat!=null)?calcularDistancia(_amModo.latC,_amModo.lngC,e.lat,e.lng):null;
+  const of=(_ofertasAguardandoPorEntregador||{})[_amModo.entId]||[];
+  return caixa(`<div style="font-size:13px;font-weight:800;color:#111827">${_escHtml(e?.nome||'Entregador')}</div>
+<div style="font-size:11px;color:#374151;margin-top:2px">${carregando?'Conferindo pedidos na mão…':`${c.total} pedido${c.total===1?'':'s'} na mão (limite ${LIMITE_PEDIDOS_ALOCACAO_MANUAL}) · desta loja: ${c.loja} de ${_amModo.limLoja}`}</div>
+${dist!=null?`<div style="font-size:11px;color:#374151">${dist.toFixed(1).replace('.',',')} km da coleta${dist>_amModo.raioKm?` · fora do raio de ${_amModo.raioKm} km do despacho`:''}</div>`:''}
+${of.length?`<div style="font-size:11px;color:#1e3a8a;font-weight:700;margin-top:2px">Oferta aguardando: ${of.map(o=>`#${_escHtml(o.numero)} · ${_escHtml(o.loja)}`).join(', ')}</div>`:''}
+${mot?`<div class="am-motivo" style="font-size:11px;color:#b91c1c;font-weight:700;background:#fee2e2;border-radius:6px;padding:4px 6px;margin-top:4px">Não pode receber: ${_escHtml(mot)}</div>`:''}
+${B('Alocar pedido ao entregador','_amConfirmar(this)','#10b981',!!mot||carregando)}
+<div style="font-size:10px;color:#6b7280;margin-top:4px">Para trocar, clique em outro capacete.</div>${cancelar}`);
+}
+async function _amIniciar(pedidoId){
+  const p=allPedidos.find(x=>x.id===pedidoId);if(!p||!map)return;
+  const loja=allLojas.find(l=>l.id===p.loja_id);
+  // mesma checagem do ícone do card (abrirAlocarMotoboy)
+  if(!loja?.tabela_cobranca_id||!loja?.tabela_pagamento_id){
+    showNotif('Loja Sem Tabela','Configure A Tabela De Cobrança/Pagamento Em Cadastros → Lojas Antes De Alocar.','var(--yellow)');return;
+  }
+  const [raioRes,tetoRes,bloq]=await Promise.all([
+    db('configuracoes','GET',null,'?chave=eq.despacho_raio_busca_km'),
+    db('configuracoes','GET',null,'?chave=eq.despacho_teto_ativos_total'),
+    p.loja_id?dbRpc('listar_bloqueios_loja',{p_loja_id:p.loja_id}):[]]);
+  LIMITE_PEDIDOS_ALOCACAO_MANUAL=parseInt(tetoRes?.[0]?.valor)||3;
+  _amModo={pedidoId,entId:null,raioKm:parseFloat(raioRes?.[0]?.valor)||32,
+    idsBloq:new Set((Array.isArray(bloq)?bloq:[]).map(b=>b.entregador_id)),limLoja:loja.limite_pedidos_simultaneos??2,
+    latC:p.latitude_coleta??loja.latitude??p.latitude,lngC:p.longitude_coleta??loja.longitude??p.longitude,fresco:{}};
+  _amZoomInicial(p);
+  _amRedesenhar();
+}
+// Zoom automático: coleta + destino + os 5 mais próximos que podem receber (dentro do raio do despacho).
+function _amZoomInicial(p){
+  if(!map||_amModo.latC==null)return;
+  const pts=[[_amModo.latC,_amModo.lngC]];if(p.latitude&&p.longitude)pts.push([p.latitude,p.longitude]);
+  allMotoboys.filter(e=>e.lat&&e.lng&&!_amMotivo(e,_amContagem(e.id)))
+    .map(e=>({e,d:calcularDistancia(_amModo.latC,_amModo.lngC,e.lat,e.lng)})).filter(x=>x.d<=_amModo.raioKm)
+    .sort((a,b)=>a.d-b.d).slice(0,5).forEach(x=>pts.push([x.e.lat,x.e.lng]));
+  if(pts.length>1)map.fitBounds(L.latLngBounds(pts),{padding:[70,70],maxZoom:16});
+}
+function _amRedesenhar(){
+  if(!map)return;
+  atualizarMarcadores();
+  const m=_amModo&&pedidoMarkers[_amModo.pedidoId];
+  if(m&&!m.isPopupOpen())_amAbrirSemPan(m); // aberto já veio com o conteúdo novo (atualizarMarcadores reabre)
+}
+function _amAplicarNosCapacetes(){
+  if(!_amModo)return;
+  if(!_amPedido()){_amSair('O Pedido Saiu Da Lista (Finalizado, Cancelado Ou Já Alocado Por Outro Caminho).');return;}
+  if(_amModo.entId&&!motoboyMarkers[_amModo.entId])_amModo.entId=null; // saiu do mapa
+  Object.entries(motoboyMarkers).forEach(([id,m])=>{
+    const e=allMotoboys.find(x=>x.id===id);
+    const mot=_amMotivo(e,_amContagem(id)),sel=_amModo.entId===id;
+    m.unbindPopup();m.off('click');m.on('click',()=>_amClicarCapacete(id));
+    m.setOpacity(mot&&!sel?0.35:1);
+    m.setZIndexOffset(sel?3000:mot?-1000:1000); // quem pode receber fica por cima dos apagados
+    const inner=m.getElement()?.firstElementChild;
+    if(inner){inner.style.cursor='pointer';inner.title=mot?`Não pode receber: ${mot}`:'';
+      if(sel){inner.style.transformOrigin='50% 100%';inner.style.transform='scale(1.25)';inner.style.filter='drop-shadow(0 0 3px #facc15) drop-shadow(0 0 9px #facc15)';}}
+  });
+}
+async function _amClicarCapacete(id){
+  if(!_amModo||!map||!motoboyMarkers[id])return;
+  // capacetes empilhados (menos de 28 px entre eles): aproxima o mapa; no zoom máximo, alterna na pilha
+  const pt=map.latLngToContainerPoint(motoboyMarkers[id].getLatLng());
+  const pilha=Object.keys(motoboyMarkers).filter(o=>map.latLngToContainerPoint(motoboyMarkers[o].getLatLng()).distanceTo(pt)<28).sort();
+  let escolhido=id;
+  if(pilha.length>1){
+    if(map.getZoom()<18){map.setView(motoboyMarkers[id].getLatLng(),Math.min(map.getZoom()+2,18),{animate:false});
+      showNotif('Capacetes Juntos',`${pilha.length} Entregadores No Mesmo Ponto: Aproximei O Mapa. Clique No Outro Para Trocar.`,'var(--accent)');}
+    else if(pilha.includes(_amModo.entId))escolhido=pilha[(pilha.indexOf(_amModo.entId)+1)%pilha.length];
+  }
+  _amModo.entId=escolhido;_amModo.fresco[escolhido]=null;
+  _amRedesenhar();
+  // contagem fresca do banco (a do mapa pode ter até 5 s)
+  const pid=_amModo.pedidoId,lojaId=_amPedido()?.loja_id;
+  const lst=await db('pedidos','GET',null,`?or=(motoboy_id.eq.${escolhido},entregador_id.eq.${escolhido})&status=in.(${STATUS_ATIVOS_ENTREGA.join(',')})&select=id,loja_id`);
+  if(!_amModo||_amModo.pedidoId!==pid||_amModo.entId!==escolhido)return;
+  _amModo.fresco[escolhido]=Array.isArray(lst)?{total:lst.length,loja:lst.filter(x=>x.loja_id===lojaId).length}:undefined;
+  _amRedesenhar();
+}
+async function _amConfirmar(btn){
+  if(!_amModo?.entId)return;
+  const {pedidoId,entId}=_amModo;const e=allMotoboys.find(x=>x.id===entId);
+  const mot=_amMotivo(e,_amContagem(entId));
+  if(mot){showNotif('Não Pode Receber Este Pedido',mot,'var(--red)');return;}
+  btn.disabled=true;
+  await alocarMotoboy(pedidoId,entId,e?.nome||'Entregador',btn); // a mesma do ícone do card
+  const p=allPedidos.find(x=>x.id===pedidoId);
+  if(p&&(p.motoboy_id===entId||p.entregador_id===entId)){_amSair();}
+  else if(_amModo)_amRedesenhar(); // não alocou (cancelou a confirmação ou uma trava recusou): continua escolhendo
+}
+function _amSair(msg){
+  if(!_amModo)return;
+  const pid=_amModo.pedidoId;_amModo=null;
+  if(msg)showNotif('Alocar Pelo Mapa',msg,'var(--yellow)');
+  setTimeout(()=>{if(!map)return;atualizarMarcadores();const m=pedidoMarkers[pid];if(m&&!m.isPopupOpen()&&!msg)_amAbrirSemPan(m);},0);
+}
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&_amModo)_amSair();});
 
 function abrirEditarPedido(pedidoId){
   const p=allPedidos.find(x=>x.id===pedidoId)||_tabelaPedidosDia.find(x=>x.id===pedidoId);if(!p)return;
