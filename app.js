@@ -3508,6 +3508,8 @@ async function _confirmarEntregaParceira(parceiro,pedidoId){
     showNotif('❌ Erro De Conexão',`Falha ao solicitar ${nome}.`,'var(--red)');
   }
 }
+const _pedidoDeOutraLoja=p=>currentPerfil==='loja'&&!!p&&p.loja_id!==currentUser?.loja_id&&!_redeLojas.some(l=>l.loja_id===p.loja_id);
+function _avisoOutraLoja(){showNotif('Pedido De Outra Loja','Pronto, Retirar E Alocar Entregador Só Em Pedidos Da Sua Loja Ou Da Sua Rede.','var(--red)');}
 async function marcarPedidoPronto(pedidoId, statusAtual){
   if(statusAtual==='pronto')return;
   const p=allPedidos.find(x=>x.id===pedidoId)||_tabelaPedidosDia.find(x=>x.id===pedidoId);
@@ -3518,7 +3520,10 @@ async function marcarPedidoPronto(pedidoId, statusAtual){
   // loja (site/painel) segue como antes (pergunta e desaloca). O banco garante o
   // mesmo (tg_00_pronto_externo_mantem_entregador) para aba desatualizada;
   // ADM/suporte continuam podendo desalocar com a confirmação.
-  if(currentPerfil==='loja'&&(p?.motoboy_id||p?.entregador_id)&&!['loja','backend'].includes(p?.origem||'backend'))return;
+  // 2026-12-06 (pacote pedido_acoes_loja_suporte): ADM, suporte e loja com a mesma regra (Pronto retira o
+  // entregador também em pedido externo, com a confirmação). A loja só na própria loja e nas lojas da rede
+  // (_redeLojas), nunca em loja de fora; o banco também recusa (tg_000_pedido_acao_loja_propria) e grava o log.
+  if(_pedidoDeOutraLoja(p)){_avisoOutraLoja();return;}
   if(!(await _confirmarProntoCreditoRetido(p)))return;
   if(!(await _confirmarProntoFaturaDiaria(p)))return;
   // Trava real (2026-09-12, bug real corrigido — pedido #3): antes disso
@@ -3569,10 +3574,6 @@ async function marcarPedidoPronto(pedidoId, statusAtual){
   // Tela da loja desatualizada (entregador aceitou e a tela ainda não mostrava):
   // o banco recusou o pronto do pedido externo e manteve o entregador. Sem
   // mensagem, só atualiza a tela (mesma regra do retorno silencioso acima).
-  if(_rowPronto&&_rowPronto.status!=='pronto'&&currentPerfil==='loja'&&(_rowPronto.motoboy_id||_rowPronto.entregador_id)&&!['loja','backend'].includes(_rowPronto.origem||'backend')){
-    await atualizarTudo();
-    return;
-  }
   if(!_rowPronto||_rowPronto.status!=='pronto'){
     showNotif('Pedido Não Foi Para Pronto',`O Banco Manteve O Pedido Como ${STATUS_LABEL[_rowPronto?.status]||_rowPronto?.status||'Estava'}. Motoboys Não Foram Notificados.`,'var(--yellow)');
     await atualizarTudo();
@@ -6290,6 +6291,7 @@ ${B('Alocar pedido ao entregador','_amConfirmar(this)','#10b981',!!mot||carregan
 }
 async function _amIniciar(pedidoId){
   const p=allPedidos.find(x=>x.id===pedidoId);if(!p||!map)return;
+  if(_pedidoDeOutraLoja(p)){_avisoOutraLoja();return;}
   const loja=allLojas.find(l=>l.id===p.loja_id);
   // mesma checagem do ícone do card (abrirAlocarMotoboy)
   if(!loja?.tabela_cobranca_id||!loja?.tabela_pagamento_id){
@@ -6667,6 +6669,7 @@ async function salvarEdicaoPedido(pedidoId){
 
 async function abrirAlocarMotoboy(pedidoId){
   const p=allPedidos.find(x=>x.id===pedidoId);if(!p)return;
+  if(_pedidoDeOutraLoja(p)){_avisoOutraLoja();return;}
   const _lojaAloc=allLojas.find(l=>l.id===p.loja_id);
   if(!_lojaAloc?.tabela_cobranca_id||!_lojaAloc?.tabela_pagamento_id){
     showNotif('Loja Sem Tabela','Configure A Tabela De Cobrança/Pagamento Em Cadastros → Lojas Antes De Alocar.','var(--yellow)');
@@ -6725,7 +6728,7 @@ async function abrirAlocarMotoboy(pedidoId){
   const avisoRealocacao=temEntregadorAtivo
     ?`<div style="background:#7c2d12;border:1px solid #ea580c;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:#fed7aa"><b>⚠️ Esse Pedido Já Tem Um Entregador Em Andamento.</b> Escolher Outro Abaixo Vai Desalocar O Entregador Atual (Ele Será Avisado Por Notificação) E Reabrir O Pedido Como Disponível Pro Novo.</div>`
     :'';
-  modal.innerHTML=`<div class="modal"><div class="modal-header"><span class="modal-title">${_icone('bike',18)} Alocar Motoboy — #${p.numero||pedidoId.substring(0,6)}</span><button class="modal-close" onclick="document.getElementById('modal-alocar-motoboy').classList.remove('open')">${_icone('x',16)}</button></div><div class="modal-body"><div style="background:var(--surface2);border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px">📍 ${p.endereco||'—'} · <span style="color:var(--green);font-weight:700">R$ ${(p.valor||0).toFixed(2)}</span></div>${avisoRealocacao}<div style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:1px;font-weight:600;margin-bottom:10px">Motoboys Disponíveis (${motoboysNoRaio.length})</div><input id="aloc-busca" type="text" autocomplete="off" placeholder="${currentPerfil==='adm'?'Buscar Por Nome Ou Telefone (Inclui Offline)':'Buscar Por Nome Ou Telefone'}" oninput="_alocBuscarDepois(this.value)" style="width:100%;box-sizing:border-box;padding:9px 12px;margin-bottom:12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px"><div id="aloc-busca-res" style="display:none"></div><div id="aloc-padrao">${listaMotoboys}</div></div></div>`;
+  modal.innerHTML=`<div class="modal"><div class="modal-header"><span class="modal-title">${_icone('bike',18)} Alocar Motoboy — #${p.numero||pedidoId.substring(0,6)}</span><button class="modal-close" onclick="document.getElementById('modal-alocar-motoboy').classList.remove('open')">${_icone('x',16)}</button></div><div class="modal-body"><div style="background:var(--surface2);border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px">📍 ${p.endereco||'—'} · <span style="color:var(--green);font-weight:700">R$ ${(p.valor||0).toFixed(2)}</span></div>${avisoRealocacao}<div style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:1px;font-weight:600;margin-bottom:10px">Motoboys Disponíveis (${motoboysNoRaio.length})</div><input id="aloc-busca" type="text" autocomplete="off" placeholder="Buscar Por Nome Ou Telefone (Inclui Offline)" oninput="_alocBuscarDepois(this.value)" style="width:100%;box-sizing:border-box;padding:9px 12px;margin-bottom:12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px"><div id="aloc-busca-res" style="display:none"></div><div id="aloc-padrao">${listaMotoboys}</div></div></div>`;
   modal.classList.add('open');
 }
 // Busca no modal Alocar Motoboy (2026-11-07): por nome ou telefone, fora da
@@ -6750,8 +6753,8 @@ async function _alocBuscar(v){
   if(nomeQ)conds.push(`nome.ilike.*${encodeURIComponent(nomeQ)}*`);
   if(dig.length>=3)conds.push(`telefone.ilike.*${dig.split('').join('*')}*`);
   if(!conds.length)return;
-  const ehAdm=currentPerfil==='adm';
-  const lista=await db('entregadores','GET',null,`?or=(${conds.join(',')})${ehAdm?'':'&disponivel=eq.true'}&order=nome.asc&limit=20&select=id,nome,telefone,disponivel,status,lat,lng`);
+  // 2026-12-06: a busca inclui offline para ADM, suporte e loja (antes só ADM).
+  const lista=await db('entregadores','GET',null,`?or=(${conds.join(',')})&order=nome.asc&limit=20&select=id,nome,telefone,disponivel,status,lat,lng`);
   if(seq!==_alocBuscaSeq||_alocCtx!==ctx)return; // digitou de novo ou trocou de pedido
   const achados=(Array.isArray(lista)?lista:[]).filter(m=>m.status!=='bloqueado'&&!ctx.idsBloq.has(m.id))
     .map(m=>({...m,_dist:(ctx.latColeta!=null&&ctx.lngColeta!=null&&m.lat!=null&&m.lng!=null)?calcularDistancia(ctx.latColeta,ctx.lngColeta,m.lat,m.lng):null}));
@@ -6762,7 +6765,7 @@ async function _alocBuscar(v){
       :`<div style="background:#22c55e20;color:#22c55e;font-size:10px;font-weight:700;padding:3px 8px;border-radius:20px;white-space:nowrap">${_ativos}/${LIMITE_PEDIDOS_ALOCACAO_MANUAL} ativos</div>`;
     return`<div ${_lotado?'':`onclick="alocarMotoboy('${ctx.pedidoId}','${m.id}','${_tpNomeJs(m.nome||'')}',this)"`} style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:10px;cursor:${_lotado?'not-allowed':'pointer'};border:1px solid var(--border);margin-bottom:8px;background:var(--surface2);opacity:${_lotado?0.5:1}" ${_lotado?'':`onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"`}><div style="width:36px;height:36px;background:${_off?'#6b7280':'#22c55e'};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px">🛵</div><div style="flex:1"><div style="font-weight:700;color:var(--text);font-size:14px">${_escHtml(m.nome||'—')}</div><div style="font-size:11px;color:var(--text2)">${_escHtml(m.telefone||(_off?'Offline':'Online'))}</div></div>${m._dist!=null?`<div style="font-size:12px;color:var(--text2);font-weight:600;white-space:nowrap">📍 ${m._dist.toFixed(1)} km</div>`:''}${etiqueta}</div>`;
   }).join('');
-  res.innerHTML=`<div style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:1px;font-weight:600;margin-bottom:10px">Resultado Da Busca (${achados.length}${achados.length===20?'+':''})</div>${linhas||`<div style="text-align:center;padding:16px;color:var(--text3)">Nenhum Entregador Encontrado${ehAdm?'':' Entre Os Disponíveis'}</div>`}`;
+  res.innerHTML=`<div style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:1px;font-weight:600;margin-bottom:10px">Resultado Da Busca (${achados.length}${achados.length===20?'+':''})</div>${linhas||`<div style="text-align:center;padding:16px;color:var(--text3)">Nenhum Entregador Encontrado</div>`}`;
   res.style.display='';padrao.style.display='none';
 }
 async function alocarMotoboy(pedidoId,motoboyId,motoboyNome,el){
@@ -6770,7 +6773,8 @@ async function alocarMotoboy(pedidoId,motoboyId,motoboyNome,el){
   // Pedido de teste do Open Delivery não recebe entregador (2026-10-06): o banco
   // também recusa (tg_aa_od_teste_sem_alocacao). Teste os webhooks pelo seletor.
   if(_p?.od_teste){showNotif('Pedido De Teste','Não Aloque Entregador: Use O Seletor De Status Para Testar.','var(--yellow)');return;}
-  // Entregador offline (2026-11-07): só o ADM aloca, e só depois de confirmar.
+  if(_pedidoDeOutraLoja(_p)){_avisoOutraLoja();return;}
+  // Entregador offline (2026-11-07; 2026-12-06 liberado para suporte e loja, loja na própria loja e na rede): aloca só depois de confirmar.
   // Lê do banco na hora do clique (a lista pode estar desatualizada); sem
   // conseguir confirmar, não aloca. O banco não confere online/offline — essa
   // trava é só do painel.
@@ -6780,7 +6784,6 @@ async function alocarMotoboy(pedidoId,motoboyId,motoboyNome,el){
     return;
   }
   if(_estadoEnt[0].disponivel!==true){
-    if(currentPerfil!=='adm'){showNotif('Entregador Offline','Só O ADM Pode Alocar Um Entregador Offline.','var(--red)');return;}
     if(!confirm(`${motoboyNome} Está OFFLINE.\n\nEle Recebe A Notificação, Mas Pode Não Ver Até Abrir O App. Alocar Mesmo Assim?`))return;
   }
   // Trava real (2026-09-10, bug real corrigido) — o banner em
