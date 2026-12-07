@@ -231,7 +231,9 @@ const TABELA_COBRANCA_ID='a1e291f2-f815-4f67-86bf-cd4e95fb5fb6';
 // finalizado, excluindo cancelado/finalizado/pronto (ainda sem
 // entregador). Usado pelo limite de simultaneidade (2026-09-24):
 // alocação manual pelo admin.
-const STATUS_ATIVOS_ENTREGA=['aceito','no_local','chegou_no_local','chegou_local','em_rota','chegou_destino','retornando'];
+// 2026-12-06 (pacote retornando_gps_limite): 'retornando' fora — quem só está voltando para a loja não ocupa vaga
+// no limite de simultâneos (mesma regra do banco, fn_limite_entregas_aceite, e do despacho-engine).
+const STATUS_ATIVOS_ENTREGA=['aceito','no_local','chegou_no_local','chegou_local','em_rota','chegou_destino'];
 // Teto de entregas ativas somando todas as lojas (2026-11-07: era fixo em 4 só
 // no painel). Vem de Configuração > Operação (despacho_teto_ativos_total), o
 // mesmo valor que o banco aplica no despacho e no aceite; relido ao abrir o
