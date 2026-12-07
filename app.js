@@ -5333,7 +5333,7 @@ function _fecharBannerLojaBoasVindas(){
   setTimeout(()=>el.remove(),800);
 }
 function renderMapaPage(){
-  _amModo=null;
+  _amModo=null;_amCard=null;
   _sidebarBusca='';filterStatus='todos';_pedidosSelecionados=new Set();
   const _thMapa=currentPerfil==='loja'
     ?['Nº','Hora','Cliente','Coleta','Entrega','Entregador','KM','Taxa Cobrada','Logística','Onde Cobrar','Status']
@@ -6270,25 +6270,48 @@ function _amMotivo(e,c){
   if(c.loja>=_amModo.limLoja)return`Sem espaço nesta loja: já tem ${c.loja} de ${_amModo.limLoja} pedidos dela`;
   return null;
 }
+// 2026-12-06 (pacote mapa_alocar_card_capacete): no balão do pedido, "Alocar entregador" é texto clicável (sem fundo
+// de botão). Escolhido o capacete, o card de confirmação abre ancorado NELE (_amCardAbrir), não no balão do pedido;
+// o balão fica só com a instrução e o Cancelar. Regra, confirmação de offline e log: os de alocarMotoboy(), sem mudança.
 function _amBlocoPopup(p){
-  const B=(txt,fn,cor,dis)=>`<button ${dis?'disabled':''} onclick="${fn}" style="width:100%;margin-top:6px;background:${dis?'#9ca3af':cor};color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:${dis?'not-allowed':'pointer'};font-family:Inter,sans-serif">${txt}</button>`;
   const cancelar=`<button onclick="_amSair()" style="width:100%;margin-top:6px;background:#fff;color:#374151;border:1px solid #d1d5db;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Cancelar</button>`;
   const caixa=h=>`<div class="am-bloco" style="margin-top:8px;padding-top:8px;border-top:1px solid #e5e7eb">${h}</div>`;
-  if(!_amModo||_amModo.pedidoId!==p.id)return caixa(B('Alocar entregador',`_amIniciar('${p.id}')`,'#1A56DB'));
-  if(!_amModo.entId)return caixa(`<div style="font-size:12px;font-weight:800;color:#1A56DB">Escolha o entregador no mapa</div><div style="font-size:11px;color:#374151;margin-top:2px">Clique num capacete. Apagado = não pode receber este pedido (clique para ver o motivo).</div>${cancelar}`);
+  if(!_amModo||_amModo.pedidoId!==p.id)return caixa(`<span class="am-link" role="button" tabindex="0" onclick="_amIniciar('${p.id}')" onkeydown="if(event.key==='Enter')_amIniciar('${p.id}')" style="color:#1A56DB;font-size:12px;font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:2px;font-family:Inter,sans-serif">Alocar entregador</span>`);
+  const esc=_amModo.entId?allMotoboys.find(x=>x.id===_amModo.entId):null;
+  return caixa(`<div style="font-size:12px;font-weight:800;color:#1A56DB">Escolha o entregador no mapa</div><div style="font-size:11px;color:#374151;margin-top:2px">Clique num capacete. Apagado = não pode receber este pedido (clique para ver o motivo).</div>${esc?`<div style="font-size:11px;color:#111827;margin-top:4px">Escolhido: <b>${_escHtml(esc.nome||'Entregador')}</b> · confirme no card do capacete</div>`:''}${cancelar}`);
+}
+// Card de confirmação no capacete escolhido: popup solto no mapa (sobrevive ao refresh de 5 s, que recria os
+// marcadores), autoClose:false para conviver com o balão do pedido se ele for reaberto, sem botão X (sai por
+// Cancelar, Esc ou alocando). Só mexe na posição/conteúdo quando mudam, para não pular a tela a cada refresh.
+let _amCard=null;
+function _amCardHtml(){
+  const B=(txt,fn,cor,dis)=>`<button ${dis?'disabled':''} onclick="${fn}" style="width:100%;margin-top:6px;background:${dis?'#9ca3af':cor};color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:${dis?'not-allowed':'pointer'};font-family:Inter,sans-serif">${txt}</button>`;
+  const cancelar=`<button onclick="_amSair()" style="width:100%;margin-top:6px;background:#fff;color:#374151;border:1px solid #d1d5db;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Cancelar</button>`;
   const e=allMotoboys.find(x=>x.id===_amModo.entId);
   const carregando=_amModo.fresco[_amModo.entId]===null;
   const c=_amContagem(_amModo.entId),mot=_amMotivo(e,c);
   const dist=(e&&_amModo.latC!=null&&e.lat!=null)?calcularDistancia(_amModo.latC,_amModo.lngC,e.lat,e.lng):null;
   const of=(_ofertasAguardandoPorEntregador||{})[_amModo.entId]||[];
-  return caixa(`<div style="font-size:13px;font-weight:800;color:#111827">${_escHtml(e?.nome||'Entregador')}</div>
+  return `<div class="am-card" style="font-family:Inter,sans-serif;color:#111827;min-width:200px"><div style="font-size:10px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Alocar pedido #${_escHtml(_amPedido()?.numero_loja||_amPedido()?.numero||'')}</div><div style="font-size:13px;font-weight:800;color:#111827">${_escHtml(e?.nome||'Entregador')}</div>
 <div style="font-size:11px;color:#374151;margin-top:2px">${carregando?'Conferindo pedidos na mão…':`${c.total} pedido${c.total===1?'':'s'} na mão (limite ${LIMITE_PEDIDOS_ALOCACAO_MANUAL}) · desta loja: ${c.loja} de ${_amModo.limLoja}`}</div>
 ${dist!=null?`<div style="font-size:11px;color:#374151">${dist.toFixed(1).replace('.',',')} km da coleta${dist>_amModo.raioKm?` · fora do raio de ${_amModo.raioKm} km do despacho`:''}</div>`:''}
 ${of.length?`<div style="font-size:11px;color:#1e3a8a;font-weight:700;margin-top:2px">Oferta aguardando: ${of.map(o=>`#${_escHtml(o.numero)} · ${_escHtml(o.loja)}`).join(', ')}</div>`:''}
 ${mot?`<div class="am-motivo" style="font-size:11px;color:#b91c1c;font-weight:700;background:#fee2e2;border-radius:6px;padding:4px 6px;margin-top:4px">Não pode receber: ${_escHtml(mot)}</div>`:''}
 ${B('Alocar pedido ao entregador','_amConfirmar(this)','#10b981',!!mot||carregando)}
-<div style="font-size:10px;color:#6b7280;margin-top:4px">Para trocar, clique em outro capacete.</div>${cancelar}`);
+<div style="font-size:10px;color:#6b7280;margin-top:4px">Para trocar, clique em outro capacete.</div>${cancelar}</div>`;
 }
+function _amCardAbrir(){
+  if(!_amModo?.entId||!map)return;
+  const mk=motoboyMarkers[_amModo.entId];if(!mk)return;
+  if(_amCard&&_amCard._amMapa!==map)_amCard=null;
+  const html=_amCardHtml(),pos=mk.getLatLng();
+  if(!_amCard){_amCard=L.popup({offset:[0,-60],maxWidth:280,minWidth:210,autoClose:false,closeOnClick:false,closeButton:false,autoPan:true,className:'am-card-capacete'});_amCard._amMapa=map;}
+  const novo=!map.hasLayer(_amCard);
+  if(novo||!_amCard.getLatLng()||!_amCard.getLatLng().equals(pos))_amCard.setLatLng(pos);
+  if(_amCard._amHtml!==html){_amCard.setContent(html);_amCard._amHtml=html;}
+  if(novo){map.closePopup();_amCard.openOn(map);}
+}
+function _amCardFechar(){if(_amCard&&map&&_amCard._amMapa===map&&map.hasLayer(_amCard))map.removeLayer(_amCard);_amCard=null;}
 async function _amIniciar(pedidoId){
   const p=allPedidos.find(x=>x.id===pedidoId);if(!p||!map)return;
   if(_pedidoDeOutraLoja(p)){_avisoOutraLoja();return;}
@@ -6319,9 +6342,10 @@ function _amZoomInicial(p){
 }
 function _amRedesenhar(){
   if(!map)return;
+  if(_amModo?.entId&&!map.hasLayer(_amCard||{})){const pm=pedidoMarkers[_amModo.pedidoId];if(pm?.isPopupOpen())pm.closePopup();}
   atualizarMarcadores();
   const m=_amModo&&pedidoMarkers[_amModo.pedidoId];
-  if(m&&!m.isPopupOpen())_amAbrirSemPan(m); // aberto já veio com o conteúdo novo (atualizarMarcadores reabre)
+  if(!_amModo?.entId&&m&&!m.isPopupOpen())_amAbrirSemPan(m); // escolhido o capacete, quem aparece é o card dele
 }
 function _amAplicarNosCapacetes(){
   if(!_amModo)return;
@@ -6337,6 +6361,7 @@ function _amAplicarNosCapacetes(){
     if(inner){inner.style.cursor='pointer';inner.title=mot?`Não pode receber: ${mot}`:'';
       if(sel){inner.style.transformOrigin='50% 100%';inner.style.transform='scale(1.25)';inner.style.filter='drop-shadow(0 0 3px #facc15) drop-shadow(0 0 9px #facc15)';}}
   });
+  if(_amModo.entId)_amCardAbrir();else _amCardFechar();
 }
 async function _amClicarCapacete(id){
   if(!_amModo||!map||!motoboyMarkers[id])return;
@@ -6371,6 +6396,7 @@ async function _amConfirmar(btn){
 }
 function _amSair(msg){
   if(!_amModo)return;
+  _amCardFechar();
   const pid=_amModo.pedidoId;_amModo=null;
   if(msg)showNotif('Alocar Pelo Mapa',msg,'var(--yellow)');
   setTimeout(()=>{if(!map)return;atualizarMarcadores();const m=pedidoMarkers[pid];if(m&&!m.isPopupOpen()&&!msg)_amAbrirSemPan(m);},0);
