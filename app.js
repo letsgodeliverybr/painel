@@ -4414,6 +4414,138 @@ async function _confirmarProntoFaturaDiaria(p){
   if(confirm(`Pedido #${n}: ${st.motivo||'fatura do dia anterior em aberto'}\n\nO banco não deixa ir para pronto. Abrir as faturas da loja?`))abrirFinanceiroLoja(p.loja_id);
   return false;
 }
+// ── Pedido do app de cardápio esperando a loja (pacote cardapio_bloco1, 2026-12) ──
+// Sem gateway: a loja confirma o pagamento com o cliente (WhatsApp) e aceita → 'recebido' (segue o fluxo
+// normal); ou recusa com motivo → 'cancelado' + recusa_motivo (o cliente vê no app). Quem decide é o banco
+// (loja_aceitar_pedido_app / loja_recusar_pedido_app: só adm/suporte ou a própria loja).
+const _MOTIVOS_RECUSA_APP=['Loja Fechada','Item Em Falta','Pagamento Não Confirmado','Endereço Fora Da Área De Entrega','Cliente Pediu Para Cancelar'];
+let _pedidosAppAvisados=new Set(),_pedidosAppUltimoSom=0;
+function _pedidoAppPendente(p){return (p.origem==='app_cliente'||p.origem==='app_cliente_favor')&&getStatusKey(p)==='aguardando_pagamento';}
+function _blocoPedidoApp(p){
+  if(!_pedidoAppPendente(p))return '';
+  let tel=String(p.telefone||'').replace(/\D/g,'');
+  if(tel&&!(tel.length>=12&&tel.startsWith('55')))tel='55'+tel;
+  const total=p.total_pedido!=null?`R$ ${parseFloat(p.total_pedido).toFixed(2).replace('.',',')}`:'';
+  const pg={pix:'Pix',cartao:'Cartão',dinheiro:'Dinheiro'}[p.forma_pagamento]||p.forma_pagamento||'';
+  const nome=String(p.cliente_nome||p.cliente||'').trim().split(/\s+/)[0]||'';
+  const msg=encodeURIComponent(`Olá${nome?' '+nome:''}! Recebemos seu pedido #${p.numero||''} pelo app Let's Go${total?` (total ${total}${pg?`, pagamento ${pg}`:''})`:''}. Vamos confirmar o pagamento para começar o preparo.`);
+  const bt='flex:1;min-width:90px;border-radius:8px;padding:8px 6px;font-size:11px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif;text-align:center;text-decoration:none';
+  return `<div onclick="event.stopPropagation()" style="margin-top:8px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.6);border-radius:10px;padding:10px">
+    <div style="font-size:12px;font-weight:800;color:#f59e0b;margin-bottom:4px">📱 Novo Pedido Do App${p.origem==='app_cliente_favor'?' (Favor)':''}${p.retirada?' · Retirada':''}${total?' · '+total:''}${pg?' · '+_escHtml(pg):''}</div>
+    <div style="font-size:11px;color:var(--sb-text3);margin-bottom:8px">Confirme O Pagamento Com O Cliente E Aceite Para Começar O Preparo.</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      ${tel.length>=12?`<a href="https://wa.me/${tel}?text=${msg}" target="_blank" style="${bt};background:rgba(37,211,102,.12);color:#25D366;border:1px solid rgba(37,211,102,.55)">WhatsApp</a>`:''}
+      <button onclick="event.stopPropagation();_aceitarPedidoApp('${p.id}')" style="${bt};background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:none">Aceitar</button>
+      <button onclick="event.stopPropagation();_recusarPedidoApp('${p.id}')" style="${bt};background:rgba(239,68,68,.12);color:#ef4444;border:1px solid rgba(239,68,68,.55)">Recusar</button>
+    </div></div>`;
+}
+const _ERROS_PEDIDO_APP={sem_permissao:'Esse Pedido Não É Da Sua Loja.',pedido_ja_tratado:'Esse Pedido Já Foi Aceito Ou Recusado.',pedido_invalido:'Pedido Não Encontrado.',motivo_obrigatorio:'Informe O Motivo.'};
+function _erroPedidoApp(e){const k=Object.keys(_ERROS_PEDIDO_APP).find(k=>String(e||'').includes(k));return k?_ERROS_PEDIDO_APP[k]:(e||'Erro');}
+async function _aceitarPedidoApp(id){
+  const p=allPedidos.find(x=>x.id===id);
+  if(!confirm(`Aceitar O Pedido #${p?.numero||''}?\n\nAceite Só Depois De Confirmar O Pagamento Com O Cliente. O Pedido Vai Para Em Preparo.`))return;
+  const r=await _dbRpcDetalhe('loja_aceitar_pedido_app',{p_pedido:id});
+  if(!r.ok){showNotif('Não Foi Possível Aceitar',_erroPedidoApp(r.erro),'var(--red)');await atualizarTudo();return;}
+  showNotif('✅ Pedido Aceito',`#${p?.numero||''} Em Preparo`);await atualizarTudo();
+}
+async function _recusarPedidoApp(id){
+  const p=allPedidos.find(x=>x.id===id);
+  const lista=_MOTIVOS_RECUSA_APP.map((m,i)=>`${i+1} - ${m}`).join('\n');
+  const resp=prompt(`Recusar O Pedido #${p?.numero||''}\n\nMotivo (O Cliente Vê No App):\n${lista}\n\nDigite O Número Ou Escreva O Motivo:`);
+  if(resp==null)return;
+  const n=parseInt(resp.trim(),10);
+  const motivo=(String(n)===resp.trim()&&_MOTIVOS_RECUSA_APP[n-1])?_MOTIVOS_RECUSA_APP[n-1]:resp.trim();
+  if(!motivo){showNotif('Informe O Motivo','O Cliente Vê O Motivo No App.','var(--yellow)');return;}
+  const r=await _dbRpcDetalhe('loja_recusar_pedido_app',{p_pedido:id,p_motivo:motivo});
+  if(!r.ok){showNotif('Não Foi Possível Recusar',_erroPedidoApp(r.erro),'var(--red)');await atualizarTudo();return;}
+  showNotif('Pedido Recusado',`#${p?.numero||''} — ${motivo}`,'var(--red)');await atualizarTudo();
+}
+// Aviso + som quando chega pedido do app; para a loja, o som repete a cada 30 s enquanto houver pedido esperando.
+function _alertarPedidosApp(pedidos){
+  const pend=(pedidos||[]).filter(_pedidoAppPendente);
+  const novos=pend.filter(p=>!_pedidosAppAvisados.has(p.id));
+  novos.forEach(p=>{_pedidosAppAvisados.add(p.id);showNotif('📱 Novo Pedido Do App',`#${p.numero||''} Aguardando Você Aceitar`,'#f59e0b');});
+  if(pend.length&&(novos.length||(currentPerfil==='loja'&&Date.now()-_pedidosAppUltimoSom>=30000))){_pedidosAppUltimoSom=Date.now();tocarSomPronto();}
+}
+
+// ── Horários e pedido mínimo do app (pacote cardapio_bloco1, 2026-12) ──
+// lojas_horarios (até 2 faixas por dia; fecha <= abre = passa da meia-noite) + lojas.pedido_minimo, gravados
+// juntos por salvar_horarios_loja. Loja sem nenhum horário = sempre aberta no app (como antes).
+const _HOR_DIAS=['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
+let _horLoja=null;
+async function _horCarregar(lojaId){
+  const [h,l]=await Promise.all([db('lojas_horarios','GET',null,`?loja_id=eq.${lojaId}&order=dia_semana.asc,abre.asc`),db('lojas','GET',null,`?id=eq.${lojaId}&select=pedido_minimo`)]);
+  return{horarios:Array.isArray(h)?h:[],minimo:Array.isArray(l)&&l[0]?parseFloat(l[0].pedido_minimo||0):0,ok:Array.isArray(h)};
+}
+function _horResumo(horarios){
+  if(!horarios.length)return 'Sem Horário Cadastrado: A Loja Aparece Sempre Aberta No App.';
+  return _HOR_DIAS.map((d,i)=>{const f=horarios.filter(x=>x.dia_semana===i);return `<b>${d}:</b> ${f.length?f.map(x=>`${String(x.abre).slice(0,5)}–${String(x.fecha).slice(0,5)}`).join(' e '):'Fechado'}`;}).join('<br>');
+}
+async function renderLojaHorariosPage(){
+  const lojaId=currentUser?.loja_id;
+  const body=document.getElementById('app-body');if(!body)return;
+  body.innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone('clock',22)} Horários</div></div>
+    <div class="card" style="padding:20px 24px;max-width:640px">
+      <div style="font-size:15px;font-weight:800;color:var(--text);margin-bottom:4px">🕒 Horário De Funcionamento No App</div>
+      <div style="font-size:12px;color:var(--text3);margin-bottom:14px">Fora Do Horário A Loja Aparece Como Fechada No App E Não Recebe Pedido.</div>
+      <div id="hor-resumo" style="font-size:13px;color:var(--text2);line-height:1.8;margin-bottom:14px">Carregando…</div>
+      <div style="font-size:15px;font-weight:800;color:var(--text);margin:8px 0 4px">💰 Pedido Mínimo No App</div>
+      <div id="hor-minimo" style="font-size:22px;font-weight:800;color:var(--accent);margin-bottom:16px">…</div>
+      ${lojaId?`<button onclick="_horAbrir('${lojaId}')" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer">${_icone('clock',16,'btn-ico')}Editar Horários E Pedido Mínimo</button>`:''}
+    </div></div>`;
+  if(!lojaId)return;
+  const d=await _horCarregar(lojaId);
+  const r=document.getElementById('hor-resumo');if(r)r.innerHTML=d.ok?_horResumo(d.horarios):'Não Foi Possível Carregar.';
+  const m=document.getElementById('hor-minimo');if(m)m.textContent=d.minimo>0?`R$ ${d.minimo.toFixed(2).replace('.',',')}`:'Sem Mínimo';
+}
+async function _horAbrir(lojaId){
+  const d=await _horCarregar(lojaId);
+  if(!d.ok){showNotif('Erro','Não Foi Possível Carregar Os Horários','var(--red)');return;}
+  _horLoja=lojaId;
+  let modal=document.getElementById('modal-horarios-loja');
+  if(!modal){modal=document.createElement('div');modal.id='modal-horarios-loja';modal.className='modal-overlay';document.body.appendChild(modal);}
+  const fechar="document.getElementById('modal-horarios-loja').classList.remove('open')";
+  const inp='padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);font-size:13px;font-family:Inter,sans-serif';
+  const v=(i,k,c)=>{const f=d.horarios.filter(x=>x.dia_semana===i)[k];return f?String(f[c]).slice(0,5):'';};
+  const linhas=_HOR_DIAS.map((dia,i)=>`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--border)">
+      <span style="width:72px;font-size:13px;font-weight:700;color:var(--text)">${dia}</span>
+      <input type="time" id="hor-${i}-0-a" value="${v(i,0,'abre')}" style="${inp}"/><span style="color:var(--text3)">às</span><input type="time" id="hor-${i}-0-f" value="${v(i,0,'fecha')}" style="${inp}"/>
+      <span style="color:var(--text3);font-size:12px">e</span>
+      <input type="time" id="hor-${i}-1-a" value="${v(i,1,'abre')}" style="${inp}"/><span style="color:var(--text3)">às</span><input type="time" id="hor-${i}-1-f" value="${v(i,1,'fecha')}" style="${inp}"/>
+    </div>`).join('');
+  modal.innerHTML=`<div class="modal" style="max-width:620px"><div class="modal-header"><span class="modal-title">${_icone('clock',18)} Horários E Pedido Mínimo (App)</span><button class="modal-close" onclick="${fechar}">${_icone('x',16)}</button></div><div class="modal-body">
+    <div style="font-size:12px;color:var(--text2);margin-bottom:8px">Deixe Em Branco O Dia Em Que A Loja Não Abre. A Segunda Faixa É Opcional (Ex.: Almoço E Jantar). Horário De Fechar Menor Que O De Abrir = Passa Da Meia-Noite. Sem Nenhum Horário, A Loja Fica Sempre Aberta No App.</div>
+    ${linhas}
+    <div style="margin-top:8px"><button type="button" onclick="_horCopiarSegunda()" style="background:var(--surface2);color:var(--text2);border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer">Copiar Segunda Para Todos Os Dias</button></div>
+    <div style="margin-top:16px;font-size:13px;font-weight:700;color:var(--text)">💰 Pedido Mínimo No App (R$)</div>
+    <input type="number" id="hor-minimo-inp" min="0" step="0.01" value="${d.minimo>0?d.minimo.toFixed(2):''}" placeholder="0,00 = sem mínimo" style="${inp};width:160px;margin-top:6px"/>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button onclick="${fechar}" style="background:var(--surface2);color:var(--text2);border:1px solid var(--border);border-radius:10px;padding:10px 18px;cursor:pointer">Cancelar</button><button id="hor-salvar" onclick="_horSalvar()" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer">Salvar</button></div>
+  </div></div>`;
+  modal.classList.add('open');
+}
+function _horCopiarSegunda(){
+  for(let i=0;i<7;i++){if(i===1)continue;for(const k of [0,1])for(const c of ['a','f']){const de=document.getElementById(`hor-1-${k}-${c}`),para=document.getElementById(`hor-${i}-${k}-${c}`);if(de&&para)para.value=de.value;}}
+}
+async function _horSalvar(){
+  const horarios=[];
+  for(let i=0;i<7;i++)for(const k of [0,1]){
+    const a=document.getElementById(`hor-${i}-${k}-a`)?.value||'',f=document.getElementById(`hor-${i}-${k}-f`)?.value||'';
+    if(!a&&!f)continue;
+    if(!a||!f){showNotif('Horário Incompleto',`${_HOR_DIAS[i]}: Preencha Abrir E Fechar.`,'var(--yellow)');return;}
+    if(a===f){showNotif('Horário Inválido',`${_HOR_DIAS[i]}: Abrir E Fechar Iguais.`,'var(--yellow)');return;}
+    horarios.push({dia_semana:i,abre:a,fecha:f});
+  }
+  const minimo=parseFloat(String(document.getElementById('hor-minimo-inp')?.value||'0').replace(',','.'))||0;
+  if(minimo<0){showNotif('Pedido Mínimo Inválido','','var(--yellow)');return;}
+  const btn=document.getElementById('hor-salvar');if(btn){btn.disabled=true;btn.textContent='Salvando…';}
+  const r=await _dbRpcDetalhe('salvar_horarios_loja',{p_loja:_horLoja,p_horarios:horarios,p_pedido_minimo:minimo});
+  if(btn){btn.disabled=false;btn.textContent='Salvar';}
+  if(!r.ok){showNotif('Não Foi Possível Salvar',String(r.erro||'').includes('sem_permissao')?'Sem Permissão Para Esta Loja.':(r.erro||'Erro'),'var(--red)');return;}
+  document.getElementById('modal-horarios-loja')?.classList.remove('open');
+  showNotif('✅ Horários Salvos',horarios.length?`${horarios.length} Faixa(s)`:'Sem Horário: Sempre Aberta No App');
+  if(document.getElementById('hor-resumo'))renderLojaHorariosPage();
+}
+
 function _alertaPagamentoIfood(p){
   if(p.origem!=='ifood'||!_ehAvisoIfood(p.descricao))return'';
   return`<div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:10px;padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:flex-start;color:#92400e;font-size:12px;font-weight:600">${_icone('triangle-alert',16)}<span>${_escHtml(p.descricao)}</span></div>`;
@@ -5090,7 +5222,7 @@ function goTab(id){
   clearInterval(_chatPollInterval);
   document.querySelectorAll('.tab-btn').forEach(el=>el.classList.remove('active'));
   const tb=document.getElementById('tab-'+id);if(tb)tb.classList.add('active');
-  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage};
+  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage};
   if(pages[id])pages[id]();
   _mdIniciar();_mdWallet();setTimeout(_mdBotaoPainel,0);
 }
@@ -5862,6 +5994,7 @@ async function atualizarTudo(){
   allPedidos=await db('pedidos','GET',null,`?order=created_at.desc&limit=200&status=not.in.(cancelado,finalizado)&status_detalhado=not.in.(cancelado,finalizado)${_lf}`);
   _aplicarLockStatus(allPedidos);
   verificarNovosProtos(allPedidos);
+  _alertarPedidosApp(allPedidos);
   const online=allMotoboys.filter(e=>e.disponivel||e.status==='ocupado').length;
   const emPreparo=allPedidos.filter(p=>getStatusKey(p)==='recebido').length;
   const procurando=allPedidos.filter(p=>getStatusKey(p)==='pronto').length;
@@ -5920,7 +6053,7 @@ function renderPedidosLista(){
   // Agendado (2026-10-27): bolinha vermelha ao lado da de Recebido, com
   // "Agendado" no tooltip — antes o pedido agendado não entrava em nenhuma.
   const _SB_HEADER=[
-    {key:'recebido',color:'#EF4444',label:'Em Preparo'},{key:'agendado',color:'#EF4444',label:'Agendado'},{key:'pronto',color:'#EC4899'},{key:'aceito',color:'#F59E0B'},
+    {key:'aguardando_pagamento',color:'#F59E0B',label:'Pedidos Do App Esperando'},{key:'recebido',color:'#EF4444',label:'Em Preparo'},{key:'agendado',color:'#EF4444',label:'Agendado'},{key:'pronto',color:'#EC4899'},{key:'aceito',color:'#F59E0B'},
     {key:'chegou_local',keys:['no_local','chegou_local','chegou_no_local'],color:'#38BDF8',label:'No Local'},{key:'em_rota',color:'#1A56DB'},
     {key:'chegou_destino',color:'#7C3AED'},{key:'retornando',color:'#10B981'},
   ];
@@ -5942,6 +6075,7 @@ function renderPedidosLista(){
   }
   if(filtered.length===0){lista.innerHTML='<div class="empty-lista" style="color:#475569"><div class="ei">📦</div><p>Nenhum Pedido</p></div>';return;}
   const STATUS_BUBBLES=[
+    {key:'aguardando_pagamento',color:'#F59E0B',label:'Pedidos Do App Esperando'},
     {key:'recebido',color:'#EF4444',label:'Em Preparo'},
     {key:'agendado',color:'#EF4444',label:'Agendado'},
     {key:'pronto',color:'#EC4899',label:'Pronto'},
@@ -6094,6 +6228,7 @@ function renderPedidosLista(){
               <div style="font-size:11px;color:var(--sb-text3);overflow-wrap:anywhere;flex:1 1 220px;min-width:0">📍 ${p.endereco||'—'}</div>
               ${horaSaidaAte?`<div style="display:inline-flex;align-items:center;background:transparent;color:#ccc;border:1px solid #3a3a3a;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:700;white-space:nowrap;flex-shrink:0">Saída Até ${horaSaidaAte} Para Evitar Atraso</div>`:''}
             </div>
+            ${_blocoPedidoApp(p)}
             ${_sobDemandaExpandidoId===p.id?_htmlSobDemandaInline(p):''}
           </div>
         </div>
@@ -10928,6 +11063,7 @@ ${r2(fi('Tipo De Cobrança',`<select id="el-tipo-cobranca" style="${ss}"${l.rede
 ${currentPerfil==='adm'&&(l.tipo_cobranca||'faturamento')==='faturamento'?r2(fi('🧾 Fechamento Da Fatura',sel('el-fechamento',l.fechamento||'semanal',[['semanal','Semanal (padrão)'],['diario','Diário: fatura todo dia 23:59']])),fi('🔒 Trava Do Pronto A Partir De (00h01)',inp('el-fechamento-trava',l.fechamento_trava_desde||'','','date'))):''}
 ${r2(fi('🛵 Limite De Pedidos Simultâneos',inp('el-limite-pedidos-simultaneos',l.limite_pedidos_simultaneos??2,'2','number')),fi('🎯 Vendedor Responsável (C.A.C.)',`<select id="el-vendedor" data-orig="${v(l.vendedor_id)}" style="${ss}">${vendedorOpts}</select>`))}
 ${r1(fi('⏱️ Tempo De Preparo',`<button type="button" id="el-tp-btn" onclick="_tpAbrir('${lojaId}')" style="${is};text-align:left;cursor:pointer;font-weight:700">${l.tempo_preparo_min??1} min — Ajustar</button>`))}
+${r1(fi('🕒 Horários E Pedido Mínimo (App)',`<button type="button" onclick="_horAbrir('${lojaId}')" style="${is};text-align:left;cursor:pointer;font-weight:700">Ajustar</button>`))}
 ${r1(fi('Entregador Bloqueado',_elBloqCampoHtml(is)))}
 ${currentPerfil==='adm'&&l.tipo_cobranca==='credito'?r1(fi('Carteira De Rede — Incluir Outras Lojas','<div id="el-rede"><span style="font-size:12px;color:var(--text3)">Carregando...</span></div>')):''}
 <div class="form-row full"><div class="fi"><label style="display:flex;align-items:center;gap:10px;cursor:pointer"><input type="checkbox" id="el-ativo-app" ${l.ativo_app!==false?'checked':''} style="width:16px;height:16px;cursor:pointer;accent-color:#1A56DB"/> Ativo No App Let's Go Cliente</label></div></div>
