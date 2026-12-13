@@ -17865,10 +17865,17 @@ async function _mcSalvarCategoria(catId){
   const ativo=document.getElementById('mc-cat-ativo')?.value==='true';
   if(fb)fb.innerHTML='<span style="color:var(--text3);font-size:13px">⏳ Salvando...</span>';
   const agora=new Date().toISOString();
+  // pacote cardapio_categoria_editar: cardapio_categorias não tem updated_at (o PATCH com ele era recusado);
+  // só diz salvo se o banco devolver a categoria gravada (db() devolve [] em erro ou se nada foi alterado).
+  let r;
   if(catId){
-    await db('cardapio_categorias','PATCH',{nome,ordem,ativo,updated_at:agora},`?id=eq.${catId}`);
+    r=await db('cardapio_categorias','PATCH',{nome,ordem,ativo},`?id=eq.${catId}`);
   } else {
-    await db('cardapio_categorias','POST',{loja_id:lojaId,nome,ordem,ativo,created_at:agora});
+    r=await db('cardapio_categorias','POST',{loja_id:lojaId,nome,ordem,ativo,created_at:agora});
+  }
+  if(!Array.isArray(r)||!r.length){
+    if(fb)fb.innerHTML='<span style="color:#ef4444;font-size:13px">Não Foi Salvo. Entre De Novo No Painel E Tente Outra Vez.</span>';
+    return;
   }
   document.getElementById('mc-modal-cat')?.classList.remove('open');
   await _mcCarregarCategorias();
