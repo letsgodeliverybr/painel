@@ -17756,7 +17756,7 @@ async function renderMeuCardapioPage(){
       <div class="card" style="display:flex;flex-direction:column;gap:0;overflow:hidden;padding:0">
         <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
           <span style="font-weight:700;font-size:14px">Categorias</span>
-          <button onclick="_mcAbrirModalCategoria()" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">+ Nova</button>
+          <div style="display:flex;gap:6px"><button onclick="_mcSugestoesCategorias()" title="Sugestões De Categorias" style="background:none;color:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer">Sugestões</button><button onclick="_mcAbrirModalCategoria()" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">+ Nova</button></div>
         </div>
         <div id="mc-cat-lista" style="flex:1;overflow-y:auto;padding:8px"></div>
       </div>
@@ -17764,7 +17764,7 @@ async function renderMeuCardapioPage(){
       <div class="card" style="display:flex;flex-direction:column;gap:0;overflow:hidden;padding:0">
         <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
           <span id="mc-prod-titulo" style="font-weight:700;font-size:14px;color:var(--text3)">← Selecione Uma Categoria</span>
-          <button id="mc-btn-novo-prod" onclick="_mcAbrirModalProduto()" style="display:none;background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">+ Novo Produto</button>
+          <div style="display:flex;gap:6px"><button id="mc-btn-sug-prod" onclick="_mcSugestoesProdutos()" title="Sugestões De Produtos" style="display:none;background:none;color:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer">Sugestões</button><button id="mc-btn-novo-prod" onclick="_mcAbrirModalProduto()" style="display:none;background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">+ Novo Produto</button></div>
         </div>
         <div id="mc-prod-lista" style="flex:1;overflow-y:auto;padding:8px"></div>
       </div>
@@ -17804,6 +17804,7 @@ async function _mcSelecionarCategoria(catId){
   const btnNovo=document.getElementById('mc-btn-novo-prod');
   if(titulo)titulo.innerHTML=`<span style="color:var(--text)">${cat?.nome||'Produtos'}</span>`;
   if(btnNovo)btnNovo.style.display='inline-block';
+  const btnSug=document.getElementById('mc-btn-sug-prod');if(btnSug)btnSug.style.display='inline-block';
   await _mcCarregarProdutos(catId);
 }
 
@@ -18004,6 +18005,163 @@ async function _mcExcluirProduto(prodId,nome){
   await db('cardapio_produtos','DELETE',null,`?id=eq.${prodId}`);
   if(_mcCatSelecionada)await _mcCarregarProdutos(_mcCatSelecionada);
   showNotif('🗑️ Produto Excluído','');
+}
+
+// ── Sugestões do cardápio (pacote cardapio_sugestoes, 2026-12) ──
+// Listas fixas no próprio painel (sem IA, sem custo). Tudo é criado como RASCUNHO para a loja revisar:
+// categoria Inativa e produto Indisponível com preço R$ 0,00 — o app de cardápio não mostra nenhum dos dois.
+// Não duplica: nome igual (sem diferença de maiúscula, acento ou espaço) ao que a loja já tem é recusado.
+const _MC_SUG_CATEGORIAS=[
+  {tipo:'Lanchonete / Hamburgueria',itens:['Lanches','Hambúrgueres','Porções','Combos','Bebidas','Sobremesas']},
+  {tipo:'Restaurante / Marmitaria',itens:['Pratos Executivos','Marmitas','Porções','Combos','Bebidas','Sobremesas']},
+  {tipo:'Pizzaria',itens:['Pizzas Salgadas','Pizzas Doces','Combos','Bebidas','Sobremesas']},
+  {tipo:'Açaí / Doceria',itens:['Açaí','Sobremesas','Doces','Bebidas','Combos']},
+  {tipo:'Mercado',itens:['Mercado','Bebidas','Limpeza','Higiene','Hortifruti','Padaria','Frios E Laticínios']},
+  {tipo:'Adega',itens:['Cervejas','Destilados','Vinhos','Bebidas','Gelo E Carvão','Petiscos']},
+];
+const _MC_SUG_PRODUTOS=[
+  {grupo:'Lanches',chaves:['lanche','hamburg','burguer','burger','sanduiche'],itens:[
+    ['X-Burguer','Pão, hambúrguer bovino 150 g, queijo, alface, tomate e maionese da casa.'],
+    ['X-Salada','Pão, hambúrguer bovino 150 g, queijo, presunto, alface, tomate e milho.'],
+    ['X-Bacon','Pão, hambúrguer bovino 150 g, queijo, bacon crocante e maionese da casa.'],
+    ['Misto Quente','Pão de forma, presunto e queijo na chapa.']]},
+  {grupo:'Bebidas',chaves:['bebida','refri','suco','agua'],itens:[
+    ['Refrigerante Lata 350 ml','Escolha o sabor na observação: Coca-Cola, Guaraná, Fanta.'],
+    ['Refrigerante 2 L','Garrafa de 2 litros. Informe o sabor na observação.'],
+    ['Água Mineral 500 ml','Sem gás. Com gás: informe na observação.'],
+    ['Suco Natural 500 ml','Feito na hora. Sabores: laranja, limão, maracujá.']]},
+  {grupo:'Sobremesas',chaves:['sobremesa','doce','torta','bolo'],itens:[
+    ['Pudim (Fatia)','Pudim de leite condensado com calda de caramelo.'],
+    ['Brownie','Brownie de chocolate meio amargo, aprox. 100 g.'],
+    ['Mousse De Maracujá','Pote de 200 ml.']]},
+  {grupo:'Porções',chaves:['porc','petisco','aperitivo'],itens:[
+    ['Batata Frita','Porção de 400 g, serve 2 pessoas. Acompanha molho.'],
+    ['Calabresa Acebolada','Porção de 400 g com cebola e pão, serve 2 pessoas.'],
+    ['Frango A Passarinho','Porção de 500 g, serve 2 a 3 pessoas.']]},
+  {grupo:'Combos',chaves:['combo','promo','kit'],itens:[
+    ['Combo Lanche + Batata + Refri','1 lanche à escolha, batata frita pequena e refrigerante lata.'],
+    ['Combo Família','4 lanches, 2 porções de batata e 1 refrigerante 2 L.']]},
+  {grupo:'Pratos E Marmitas',chaves:['prato','marmit','executivo','refeic'],itens:[
+    ['Marmita Média','Arroz, feijão, 1 carne do dia, salada e farofa. Aprox. 650 g.'],
+    ['Prato Executivo','Arroz, feijão, filé de frango grelhado, batata frita e salada.']]},
+  {grupo:'Pizzas',chaves:['pizza'],itens:[
+    ['Pizza Mussarela (Grande)','8 fatias. Molho de tomate, mussarela e orégano.'],
+    ['Pizza Calabresa (Grande)','8 fatias. Molho de tomate, mussarela, calabresa e cebola.']]},
+  {grupo:'Açaí',chaves:['acai'],itens:[
+    ['Açaí 300 ml','Com 2 acompanhamentos à escolha (informe na observação).'],
+    ['Açaí 500 ml','Com 3 acompanhamentos à escolha (informe na observação).']]},
+  {grupo:'Mercado',chaves:['mercado','mercearia','hortifruti','padaria','frios','laticin'],itens:[
+    ['Arroz Tipo 1 5 kg','Pacote de 5 kg. Informe a marca.'],
+    ['Feijão Carioca 1 kg','Pacote de 1 kg. Informe a marca.'],
+    ['Açúcar Refinado 1 kg','Pacote de 1 kg.'],
+    ['Óleo De Soja 900 ml','Garrafa de 900 ml.']]},
+  {grupo:'Limpeza E Higiene',chaves:['limpeza','higiene'],itens:[
+    ['Detergente 500 ml','Informe a marca e a fragrância.'],
+    ['Sabão Em Pó 1,6 kg','Informe a marca.'],
+    ['Água Sanitária 1 L','Frasco de 1 litro.'],
+    ['Papel Higiênico 12 Rolos','Folha dupla. Informe a marca.']]},
+  {grupo:'Adega',chaves:['cerveja','destilad','vinho','adega','gelo','carvao'],itens:[
+    ['Cerveja Lata 350 ml','Gelada. Informe a marca.'],
+    ['Gelo 5 kg','Saco de 5 kg.'],
+    ['Carvão 3 kg','Saco de 3 kg.']]},
+  {grupo:'Genérico',chaves:[],itens:[
+    ['Nome Do Produto + Tamanho','O que vem, quantidade ou peso, e serve quantas pessoas.']]},
+];
+const _MC_SUG_DICAS=[
+  ['camera','Foto','Use foto própria do produto, com fundo limpo e boa luz, até 2 MB (JPG, PNG ou WEBP). Evite foto tirada da internet.'],
+  ['file-text','Descrição','Diga o que vem, o tamanho ou peso e para quantas pessoas serve. Sabores e opções: peça na observação.'],
+  ['info','Preço','O rascunho entra com R$ 0,00. Coloque o preço de verdade antes de deixar disponível.'],
+  ['eye','Disponível','O rascunho entra Indisponível e não aparece no app. Depois de revisar, toque no olho para deixar Disponível.'],
+];
+let _mcSugCriando=new Set();
+let _mcSugGrupoProd=null;
+function _mcSugNorm(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();}
+function _mcSugFecharModal(){document.getElementById('mc-modal-sug')?.classList.remove('open');}
+function _mcSugModal(titulo,corpo){
+  let m=document.getElementById('mc-modal-sug');
+  if(!m){m=document.createElement('div');m.id='mc-modal-sug';m.className='modal-overlay';document.body.appendChild(m);}
+  m.innerHTML=`<div class="modal" style="max-width:620px">
+    <div class="modal-header"><span class="modal-title">${_icone('sparkles',18)} ${titulo}</span><button class="modal-close" onclick="_mcSugFecharModal()">${_icone('x',16)}</button></div>
+    <div class="modal-body" style="max-height:72vh;overflow-y:auto">${corpo}</div>
+    <div class="modal-footer"><button class="btn-modal-cancel" onclick="_mcSugFecharModal()">Fechar</button></div>
+  </div>`;
+  m.classList.add('open');
+}
+const _MC_SUG_AVISO='<div style="font-size:12px;color:var(--text3);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:12px">Tudo é criado como <b>rascunho</b> e <b>não aparece no app</b> até você revisar e ativar.</div>';
+
+// ── Categorias ──
+function _mcSugestoesCategorias(){
+  const existentes=new Set((_mcCategorias||[]).map(c=>_mcSugNorm(c.nome)));
+  const chip=(nome)=>{
+    const n=_mcSugNorm(nome);
+    if(existentes.has(n))return `<span style="display:inline-block;margin:3px;padding:6px 10px;border-radius:16px;font-size:12px;background:var(--surface2);color:var(--text3);border:1px solid var(--border)">✓ ${_escHtml(nome)} <span style="font-size:10px">(já existe)</span></span>`;
+    return `<button onclick="_mcSugCriarCategoria(this.dataset.nome)" data-nome="${_escHtml(nome).replace(/"/g,'&quot;')}" style="margin:3px;padding:6px 10px;border-radius:16px;font-size:12px;font-weight:600;background:none;color:var(--accent);border:1px solid var(--accent);cursor:pointer">+ ${_escHtml(nome)}</button>`;
+  };
+  const corpo=_MC_SUG_AVISO+_MC_SUG_CATEGORIAS.map(g=>`<div style="margin-bottom:12px"><div style="font-weight:700;font-size:13px;margin-bottom:4px">${_escHtml(g.tipo)}</div><div>${g.itens.map(chip).join('')}</div></div>`).join('')
+    +'<div style="font-size:11px;color:var(--text3)">1 clique cria a categoria como <b>Inativa</b>. Ative no olho (👁) quando ela tiver produtos.</div>';
+  _mcSugModal('Sugestões De Categorias',corpo);
+}
+async function _mcSugCriarCategoria(nome){
+  const lojaId=currentUser?.loja_id;if(!lojaId||!nome)return;
+  const chave='cat:'+_mcSugNorm(nome);
+  if(_mcSugCriando.has(chave))return;
+  _mcSugCriando.add(chave);
+  try{
+    const atuais=await db('cardapio_categorias','GET',null,`?loja_id=eq.${lojaId}&select=id,nome,ordem`)||[];
+    if(atuais.some(c=>_mcSugNorm(c.nome)===_mcSugNorm(nome))){showNotif('Categoria Já Existe',nome,'var(--orange)');await _mcCarregarCategorias();_mcSugestoesCategorias();return;}
+    const ordem=atuais.reduce((m,c)=>Math.max(m,c.ordem||0),0)+1;
+    const r=await db('cardapio_categorias','POST',{loja_id:lojaId,nome,ordem,ativo:false,created_at:new Date().toISOString()});
+    if(!r?.length){showNotif('Não Foi Possível Criar','Entre de novo no painel e tente outra vez.','var(--red)');return;}
+    logAcao('cardapio_sugestao_criada',{tipo:'categoria',loja_id:lojaId,id:r[0].id,nome});
+    await _mcCarregarCategorias();
+    _mcSugestoesCategorias();
+    showNotif('📝 Categoria Criada Como Rascunho',`"${nome}" está Inativa até você ativar.`);
+  }finally{_mcSugCriando.delete(chave);}
+}
+
+// ── Produtos ──
+function _mcSugGrupoDaCategoria(nomeCat){
+  const n=_mcSugNorm(nomeCat);
+  return _MC_SUG_PRODUTOS.find(g=>g.chaves.some(k=>n.includes(k)))||_MC_SUG_PRODUTOS[_MC_SUG_PRODUTOS.length-1];
+}
+function _mcSugestoesProdutos(grupo){
+  if(!_mcCatSelecionada)return;
+  const cat=(_mcCategorias||[]).find(c=>c.id===_mcCatSelecionada);
+  const g=grupo?(_MC_SUG_PRODUTOS.find(x=>x.grupo===grupo)||_mcSugGrupoDaCategoria(cat?.nome)):_mcSugGrupoDaCategoria(cat?.nome);
+  _mcSugGrupoProd=g.grupo;
+  const ss='background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;width:100%;font-family:Inter,sans-serif;font-size:13px;box-sizing:border-box';
+  const dicas=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px">${_MC_SUG_DICAS.map(d=>`<div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 10px"><div style="font-weight:700;font-size:12px;margin-bottom:2px">${_icone(d[0],14)} ${d[1]}</div><div style="font-size:11px;color:var(--text3);line-height:1.4">${d[2]}</div></div>`).join('')}</div>`;
+  const sel=`<div class="fi" style="margin-bottom:10px"><label>Modelos De</label><select onchange="_mcSugestoesProdutos(this.value)" style="${ss}">${_MC_SUG_PRODUTOS.map(x=>`<option value="${_escHtml(x.grupo)}"${x.grupo===g.grupo?' selected':''}>${_escHtml(x.grupo)}</option>`).join('')}</select></div>`;
+  const cards=g.itens.map((it,i)=>`<div id="mc-sug-card-${i}" style="border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
+      <input id="mc-sug-nome-${i}" value="${_escHtml(it[0]).replace(/"/g,'&quot;')}" style="${ss};font-weight:700;margin-bottom:6px"/>
+      <textarea id="mc-sug-desc-${i}" style="${ss};height:52px;resize:vertical">${_escHtml(it[1])}</textarea>
+      <div id="mc-sug-acao-${i}" style="margin-top:6px;text-align:right"><button onclick="_mcSugCriarProduto(${i})" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer">Criar Rascunho Em "${_escHtml(cat?.nome||'')}"</button></div>
+    </div>`).join('');
+  _mcSugModal('Sugestões De Produtos',_MC_SUG_AVISO+dicas+sel+'<div style="font-size:12px;color:var(--text3);margin-bottom:8px">Edite o nome e a descrição antes de criar. Entra com R$ 0,00 e Indisponível.</div>'+cards);
+}
+async function _mcSugCriarProduto(i){
+  const lojaId=currentUser?.loja_id,catId=_mcCatSelecionada;if(!lojaId||!catId)return;
+  const nome=(document.getElementById(`mc-sug-nome-${i}`)?.value||'').trim();
+  const descricao=(document.getElementById(`mc-sug-desc-${i}`)?.value||'').trim();
+  const acao=document.getElementById(`mc-sug-acao-${i}`);
+  if(!nome){showNotif('Nome É Obrigatório','','var(--red)');return;}
+  const chave='prod:'+_mcSugNorm(nome);
+  if(_mcSugCriando.has(chave))return;
+  _mcSugCriando.add(chave);
+  try{
+    const atuais=await db('cardapio_produtos','GET',null,`?loja_id=eq.${lojaId}&select=id,nome,categoria_id,ordem`)||[];
+    if(atuais.some(p=>_mcSugNorm(p.nome)===_mcSugNorm(nome))){
+      if(acao)acao.innerHTML='<span style="font-size:12px;color:#f59e0b">Já existe um produto com esse nome na loja — mude o nome para criar outro.</span>';
+      return;
+    }
+    const ordem=atuais.filter(p=>p.categoria_id===catId).reduce((m,p)=>Math.max(m,p.ordem||0),0)+1;
+    const agora=new Date().toISOString();
+    const r=await db('cardapio_produtos','POST',{loja_id:lojaId,categoria_id:catId,nome,descricao:descricao||null,preco:0,foto_url:null,disponivel:false,ordem,created_at:agora,updated_at:agora});
+    if(!r?.length){showNotif('Não Foi Possível Criar','Entre de novo no painel e tente outra vez.','var(--red)');return;}
+    logAcao('cardapio_sugestao_criada',{tipo:'produto',loja_id:lojaId,categoria_id:catId,id:r[0].id,nome});
+    if(acao)acao.innerHTML=`<span style="font-size:12px;color:#10b981">✓ Rascunho criado (R$ 0,00, Indisponível)</span> <button onclick="_mcSugFecharModal();_mcAbrirModalProduto('${r[0].id}')" style="margin-left:6px;background:none;border:1px solid var(--accent);color:var(--accent);border-radius:6px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer">Revisar Agora</button>`;
+    if(_mcCatSelecionada===catId)await _mcCarregarProdutos(catId);
+  }finally{_mcSugCriando.delete(chave);}
 }
 
 // ═══════════════════════════════════════════════
