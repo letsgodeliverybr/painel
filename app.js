@@ -17940,16 +17940,23 @@ function _mcAtualizarPreviewUrl(url){
   else{prev.style.display='none';}
 }
 
+// ── Fotos do cardápio (pacote cardapio_fotos, 2026-12) ──
+// Envia com o login da loja, não com a chave pública: a pasta cardapio-fotos só aceita envio da própria loja,
+// ADM e suporte, e só dentro de <id da loja>/. Sem loja no login não envia (antes caía em 'sem-loja/').
 async function _mcUploadFoto(file,prodId){
-  const lojaId=currentUser?.loja_id||'sem-loja';
+  const lojaId=currentUser?.loja_id;
+  if(!lojaId)return null;
   const ext=file.name.split('.').pop().toLowerCase();
   const path=`${lojaId}/${prodId||('novo-'+Date.now())}.${ext}`;
-  const res=await fetch(`${SB_URL}/storage/v1/object/cardapio-fotos/${path}`,{
-    method:'POST',
-    headers:{'apikey':SB_KEY,'Authorization':`Bearer ${SB_KEY}`,'Content-Type':file.type,'x-upsert':'true'},
-    body:file
-  });
-  if(!res.ok)return null;
+  let res;
+  try{
+    res=await fetch(`${SB_URL}/storage/v1/object/cardapio-fotos/${path}`,{
+      method:'POST',
+      headers:{'apikey':SB_KEY,'Authorization':await _authHeader(),'Content-Type':file.type,'x-upsert':'true'},
+      body:file
+    });
+  }catch(e){console.warn('[cardapio_fotos] foto não enviada',e);return null;}
+  if(!res.ok){console.warn('[cardapio_fotos] foto não enviada',res.status);return null;}
   return `${SB_URL}/storage/v1/object/public/cardapio-fotos/${path}`;
 }
 
