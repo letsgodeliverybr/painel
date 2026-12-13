@@ -4433,6 +4433,8 @@ function _blocoPedidoApp(p){
   return `<div onclick="event.stopPropagation()" style="margin-top:8px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.6);border-radius:10px;padding:10px">
     <div style="font-size:12px;font-weight:800;color:#f59e0b;margin-bottom:4px">📱 Novo Pedido Do App${p.origem==='app_cliente_favor'?' (Favor)':''}${p.retirada?' · Retirada':''}${total?' · '+total:''}${pg?' · '+_escHtml(pg):''}</div>
     <div style="font-size:11px;color:var(--sb-text3);margin-bottom:8px">Confirme O Pagamento Com O Cliente E Aceite Para Começar O Preparo.</div>
+    ${p.origem==='app_cliente'&&!p.retirada?(_pedidoAppSemGeo(p)?`<div style="font-size:11px;font-weight:700;color:#ef4444;margin-bottom:6px">📍 Endereço Ainda Sem Localização${_pedidosAppGeoTentados.has(p.id)?' — Confira No Editar Pedido':''}</div>`:`<div style="font-size:11px;color:var(--sb-text3);margin-bottom:6px">📍 ${String(parseFloat(p.distancia_km).toFixed(1)).replace('.',',')} km Da Loja</div>`):''}
+    ${tel.length>=12?'':`<div style="font-size:11px;font-weight:700;color:#ef4444;margin-bottom:6px">📞 Pedido Sem Telefone Do Cliente</div>`}
     <div style="display:flex;gap:6px;flex-wrap:wrap">
       ${tel.length>=12?`<a href="https://wa.me/${tel}?text=${msg}" target="_blank" style="${bt};background:rgba(37,211,102,.12);color:#25D366;border:1px solid rgba(37,211,102,.55)">WhatsApp</a>`:''}
       <button onclick="event.stopPropagation();_aceitarPedidoApp('${p.id}')" style="${bt};background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:none">Aceitar</button>
@@ -4441,9 +4443,51 @@ function _blocoPedidoApp(p){
 }
 const _ERROS_PEDIDO_APP={sem_permissao:'Esse Pedido Não É Da Sua Loja.',pedido_ja_tratado:'Esse Pedido Já Foi Aceito Ou Recusado.',pedido_invalido:'Pedido Não Encontrado.',motivo_obrigatorio:'Informe O Motivo.'};
 function _erroPedidoApp(e){const k=Object.keys(_ERROS_PEDIDO_APP).find(k=>String(e||'').includes(k));return k?_ERROS_PEDIDO_APP[k]:(e||'Erro');}
+// ── Localização do pedido do app (pacote pedido_app_completo, 2026-12) ──
+// O app manda só o endereço em texto. Aqui o painel localiza (mesmas funções do Novo Pedido, saindo da loja)
+// e grava latitude/longitude/distancia_km e, se faltar, taxa_motoboy pela tabela da loja. Uma tentativa
+// automática por pedido ao chegar; o Aceitar tenta de novo e não deixa aceitar sem localização.
+let _pedidosAppGeoTentados=new Set();
+const _MOTIVOS_GEO_APP={loja_sem_localizacao:'A Loja Está Sem Localização No Cadastro.',sem_endereco:'O Pedido Veio Sem Endereço.',endereco_nao_encontrado:'Endereço Não Encontrado.',fora_da_area:'Endereço A Mais De 32 km Da Loja.',erro_ao_salvar:'Não Foi Possível Salvar A Localização.'};
+function _pedidoAppSemGeo(p){return !!p&&p.origem==='app_cliente'&&!p.retirada&&!(p.latitude!=null&&p.longitude!=null&&parseFloat(p.distancia_km)>0);}
+function _cidadeDaLoja(end){const m=String(end||'').match(/,\s*([^,\d][^,]*?)\s*-\s*([A-Z]{2})\s*(?:,|$)/);return m?{cidade:m[1].trim(),estado:m[2]}:{cidade:'',estado:''};}
+async function _completarPedidoApp(p,forcar){
+  if(!_pedidoAppSemGeo(p))return{ok:true,pulou:true};
+  if(!forcar&&_pedidosAppGeoTentados.has(p.id))return{ok:false,motivo:'ja_tentado'};
+  _pedidosAppGeoTentados.add(p.id);
+  const loja=allLojas.find(l=>l.id===p.loja_id);
+  const latL=parseFloat(loja?.latitude),lngL=parseFloat(loja?.longitude);
+  if(!isFinite(latL)||!isFinite(lngL))return{ok:false,motivo:'loja_sem_localizacao'};
+  const end=String(p.endereco||'').trim();
+  if(!end)return{ok:false,motivo:'sem_endereco'};
+  const {cidade,estado}=_cidadeDaLoja(loja.endereco||p.endereco_loja);
+  const geo=await geocodificarEndereco(end,cidade,estado);
+  if(!geo)return{ok:false,motivo:'endereco_nao_encontrado'};
+  const distKm=parseFloat((await calcularDistanciaRota(latL,lngL,geo.lat,geo.lng)).toFixed(2));
+  if(!(distKm>0)||distKm>32)return{ok:false,motivo:'fora_da_area',distKm};
+  const upd={latitude:geo.lat,longitude:geo.lng,distancia_km:distKm};
+  const r=await db('pedidos','PATCH',upd,`?id=eq.${p.id}`);
+  if(!Array.isArray(r)||r.length!==1)return{ok:false,motivo:'erro_ao_salvar'};
+  Object.assign(p,upd);
+  let taxa=null;
+  if(!(parseFloat(p.taxa_motoboy)>0)){
+    try{
+      const [faixas,pd]=await Promise.all([_getFaixasPagamento(p.loja_id),_fetchPdAtual(p.loja_id)]);
+      const t=_calcTaxaMotoboy({distancia_km:distKm,com_retorno:false,gorjeta:parseFloat(p.gorjeta)||0,preco_dinamico:pd?.entregador||0,loja_id:p.loja_id},faixas&&faixas.length?faixas:undefined);
+      if(t!=null&&t>0){const r2=await db('pedidos','PATCH',{taxa_motoboy:t},`?id=eq.${p.id}`);if(Array.isArray(r2)&&r2.length===1){taxa=t;p.taxa_motoboy=t;}}
+    }catch(e){console.error('[pedido_app_completo] taxa_motoboy',e);}
+  }
+  await logAcao('pedido_app_localizado',{pedido_id:p.id,numero:p.numero,loja_id:p.loja_id,distancia_km:distKm,latitude:geo.lat,longitude:geo.lng,taxa_motoboy:taxa,endereco_google:geo.display||null});
+  return{ok:true,...upd,taxa_motoboy:taxa};
+}
 async function _aceitarPedidoApp(id){
   const p=allPedidos.find(x=>x.id===id);
-  if(!confirm(`Aceitar O Pedido #${p?.numero||''}?\n\nAceite Só Depois De Confirmar O Pagamento Com O Cliente. O Pedido Vai Para Em Preparo.`))return;
+  if(_pedidoAppSemGeo(p)){
+    const g=await _completarPedidoApp(p,true);
+    if(!g.ok){showNotif('Localize O Endereço Antes De Aceitar',`${_MOTIVOS_GEO_APP[g.motivo]||'Endereço Não Encontrado.'} Corrija O Endereço No Editar Pedido.`,'var(--red)');return;}
+  }
+  const semTel=String(p?.telefone||'').replace(/\D/g,'').length<10;
+  if(!confirm(`Aceitar O Pedido #${p?.numero||''}?${semTel?'\n\n⚠️ Pedido Sem Telefone Do Cliente.':''}\n\nAceite Só Depois De Confirmar O Pagamento Com O Cliente. O Pedido Vai Para Em Preparo.`))return;
   const r=await _dbRpcDetalhe('loja_aceitar_pedido_app',{p_pedido:id});
   if(!r.ok){showNotif('Não Foi Possível Aceitar',_erroPedidoApp(r.erro),'var(--red)');await atualizarTudo();return;}
   showNotif('✅ Pedido Aceito',`#${p?.numero||''} Em Preparo`);await atualizarTudo();
@@ -4464,7 +4508,8 @@ async function _recusarPedidoApp(id){
 function _alertarPedidosApp(pedidos){
   const pend=(pedidos||[]).filter(_pedidoAppPendente);
   const novos=pend.filter(p=>!_pedidosAppAvisados.has(p.id));
-  novos.forEach(p=>{_pedidosAppAvisados.add(p.id);showNotif('📱 Novo Pedido Do App',`#${p.numero||''} Aguardando Você Aceitar`,'#f59e0b');});
+  novos.forEach(p=>{_pedidosAppAvisados.add(p.id);showNotif('📱 Novo Pedido Do App',`#${p.numero||''} Aguardando Você Aceitar`,'#f59e0b');
+    if(_pedidoAppSemGeo(p))_completarPedidoApp(p,false).then(g=>{if(g.ok&&!g.pulou)atualizarTudo();}).catch(()=>{});});
   if(pend.length&&(novos.length||(currentPerfil==='loja'&&Date.now()-_pedidosAppUltimoSom>=30000))){_pedidosAppUltimoSom=Date.now();tocarSomPronto();}
 }
 
