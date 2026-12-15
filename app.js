@@ -211,8 +211,12 @@ const NAV_ITEMS_LOJA_RODAPE=[
 const NAV_ITEMS_LOJA=[{id:'novo-pedido',icon:'➕',label:'Novo Pedido'},{id:'loja-pedidos',icon:'📦',label:'Meus Pedidos'},{id:'loja-mapa',icon:'🗺️',label:'Rastrear'},{id:'loja-relatorio',icon:'📈',label:'Relatório'}];
 const NAV_ITEMS_SUPORTE=[{id:'mapa',icon:'map',label:'Mapa Ao Vivo'},{id:'pedidos',icon:'package',label:'Pedidos'}];
 // Franqueado v1 (2026-12-15): só leitura, só a própria franquia (trava no banco)
-const NAV_ITEMS_FRANQUEADO=[{id:'fq-ceo',icon:'compass',label:'Visão Executiva'},{id:'fq-pedidos',icon:'package',label:'Pedidos'},{id:'fq-metricas',icon:'chart-column',label:'Desempenho'},{id:'fq-lojas',icon:'store',label:'Lojas'},{id:'fq-entregadores',icon:'bike',label:'Entregadores'},{id:'fq-auditoria',icon:'search',label:'Auditoria'}];
-const _FQ_TELAS=[...NAV_ITEMS_FRANQUEADO.map(i=>i.id),'fq-mapa'];
+// Franqueado (2026-12-15, pacote 10): menu = clone do ADM (mesmos nomes, ícones e ordem; id com prefixo fq-).
+// Ligadas (dados só da cidade): _FQ_LIGADAS; bloqueadas (exclusivas da matriz): _FQ_BLOQUEADAS; o resto abre com aviso "Ainda não liberado".
+const _FQ_LIGADAS=['ceo','pedidos','metricas','cadastros','saque-rapido','auditoria'];
+const _FQ_BLOQUEADAS=['cac','creditos','configuracao'];
+const NAV_ITEMS_FRANQUEADO=NAV_ITEMS_ADM.map(i=>({...i,id:'fq-'+i.id,bloqueado:_FQ_BLOQUEADAS.includes(i.id)}));
+const _FQ_TELAS=[...NAV_ITEMS_FRANQUEADO.map(i=>i.id),'fq-mapa','fq-lojas','fq-entregadores'];
 // links do ADM (botão do mapa, logo, atalhos) caem na tela equivalente do franqueado
 const _FQ_EQUIV={mapa:'fq-mapa',ceo:'fq-ceo',pedidos:'fq-pedidos',metricas:'fq-metricas',auditoria:'fq-auditoria'};
 const tabsAdm=[{id:'mapa',icon:'🗺️',label:'Mapa Ao Vivo'},{id:'pedidos',icon:'📦',label:'Relatório Entregas'},{id:'cadastros',icon:'🗂️',label:'Cadastros'},{id:'logs',icon:'📋',label:'Logs'}];
@@ -2572,10 +2576,10 @@ async function _fqRender(tela){
   const body=document.getElementById('app-body');if(!body)return;
   if(!_fqFranquia){const r=await _odRpc('franqueado_inicio',{});_fqFranquia=r.ok?r.data?.franquia:null;}
   if(_FQ_FASE1[tela])return _FQ_FASE1[tela]();
-  const tit={pedidos:['package','Pedidos'],lojas:['store','Lojas'],entregadores:['bike','Entregadores']}[tela];
+  const tit={pedidos:['package','Pedidos'],lojas:['folder-open','Cadastros'],entregadores:['folder-open','Cadastros']}[tela];
   body.innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone(tit[0],22)} ${tit[1]}</div>
     <div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')} · ${tela==='lojas'?'Somente leitura':'Ações ficam registradas no log'}</div></div>
-    <div id="fq-filtros"></div><div class="card"><div id="fq-lista"><div style="padding:32px;text-align:center;color:var(--text3)">Carregando...</div></div></div></div>`;
+    ${tela==='pedidos'?'':_fqCadAbas(tela==='lojas'?'estabelecimentos':'entregadores')}<div id="fq-filtros"></div><div class="card"><div id="fq-lista"><div style="padding:32px;text-align:center;color:var(--text3)">Carregando...</div></div></div></div>`;
   if(tela==='pedidos')return _fqPedidos();
   const r=await _odRpc(tela==='lojas'?'franqueado_lojas':'franqueado_entregadores',{});
   const box=document.getElementById('fq-lista');if(!box)return;
@@ -2652,7 +2656,7 @@ function _fqAcoes(p){
   if(['pendente','pronto','aceito','agendado','recebido'].includes(p.status)&&!['ifood','open_delivery'].includes(p.origem))out.push(b('Cancelar',`_fqMudarStatus('${id}','cancelado','${n}')`,'#ef4444'));
   return out.join('');
 }
-function _fqRecarregar(){if(_navAtivo==='fq-mapa')_fqMapaAtualizar(false);else if(_navAtivo==='fq-pedidos')_fqPedidos();else if(_navAtivo==='fq-entregadores')_fqRender('entregadores');}
+function _fqRecarregar(){if(_navAtivo==='fq-mapa')atualizarTudo();else if(_navAtivo==='fq-pedidos')_fqPedidos();else if(_navAtivo==='fq-entregadores')_fqRender('entregadores');}
 async function _fqMudarStatus(id,status,numero){
   let motivo=null;
   if(status==='cancelado'){motivo=prompt(`Motivo Do Cancelamento Do Pedido #${numero}:`);if(motivo===null)return;}
@@ -2719,6 +2723,146 @@ async function _fqEntSalvar(){
   if(!r.ok){showNotif('Não Foi Possível Salvar',r.error,'var(--red)');return;}
   showNotif('✅ Cadastro Atualizado',`${r.data?.alterados||0} campo(s)`,'var(--green)');_fqAbrirEntregador(e.id);_fqRecarregar();
 }
+
+// ── Clone do ADM para o franqueado (2026-12-15, pacote 10) ──
+// O código das telas é o do ADM; para o franqueado só a FONTE DOS DADOS muda (funções franqueado_* do banco, só a cidade
+// dele) e as AÇÕES vão para as funções do 08. Tudo o que grava sem função própria fica "não liberado" ou bloqueado.
+let _fqSnap=null,_fqMapaPrimeira=false;
+function _fqCabFranquia(){return`<div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')}</div>`;}
+function _fqNaoLiberado(tela,rotulo){
+  const bloq=['wallet','pagar-saque','caixa-saque','taxa-saque'].includes(tela);
+  showNotif(bloq?'🔒 Bloqueado Para A Franquia':'🚧 Ainda Não Liberado',`${rotulo||'Esta ação'}: ${bloq?'exclusivo da matriz.':'ainda não foi liberado para a franquia.'}`,'var(--yellow)');
+  _fqRpc('franqueado_registrar_tela',{p_tela:tela}).catch(()=>{});
+}
+function _fqPagina(admId){
+  const it=NAV_ITEMS_ADM.find(i=>i.id===admId)||{icon:'lock',label:admId};const bloq=_FQ_BLOQUEADAS.includes(admId);
+  document.getElementById('app-body').innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone(it.icon,22)} ${_escHtml(it.label)}</div>${_fqCabFranquia()}</div>
+    <div class="card" style="padding:48px 32px;text-align:center;max-width:640px"><div style="font-size:40px;margin-bottom:12px;color:#ef4444">${bloq?_icone('lock',40):'🚧'}</div>
+    <div style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:8px">${bloq?'Bloqueado Para A Franquia':'Ainda Não Liberado Para A Franquia'}</div>
+    <div style="font-size:13px;color:var(--text3);line-height:1.6">${bloq?'Esta área é exclusiva da matriz.':'Esta tela vai mostrar só os dados da sua cidade quando for liberada pela matriz.'}</div></div></div>`;
+  _fqRpc('franqueado_registrar_tela',{p_tela:admId}).catch(()=>{});
+}
+const _FQ_CAD_ABAS=[{id:'estabelecimentos',icon:'store',label:'Estabelecimentos',ir:"goTab('fq-lojas')"},{id:'clientes',icon:'user',label:'Clientes'},
+  {id:'entregadores',icon:'bike',label:'Entregadores',ir:"goTab('fq-entregadores')"},{id:'usuarios',icon:'users',label:'Usuários'},{id:'vendedores',icon:'target',label:'Vendedores'}];
+function _fqCadAbas(ativa){
+  return`<div style="display:flex;gap:0;margin-bottom:20px;border-bottom:1px solid var(--border);overflow-x:auto;flex-wrap:nowrap">${_FQ_CAD_ABAS.map(a=>`<button id="cad-aba-${a.id}" onclick="${a.ir||`_fqCadNaoLiberado('${a.id}')`}"
+    style="padding:10px 18px;border:none;background:none;font-family:Inter,sans-serif;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;border-bottom:2px solid ${ativa===a.id?'var(--accent)':'transparent'};color:${ativa===a.id?'var(--accent)':'var(--text3)'}">${_icone(a.icon,16,'btn-ico')}${a.label}</button>`).join('')}</div>`;
+}
+function _fqCadNaoLiberado(aba){
+  const a=_FQ_CAD_ABAS.find(x=>x.id===aba);if(!a)return;
+  document.getElementById('app-body').innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone('folder-open',22)} Cadastros</div>${_fqCabFranquia()}</div>${_fqCadAbas(aba)}
+    <div class="card" style="padding:48px 32px;text-align:center;max-width:640px"><div style="font-size:40px;margin-bottom:12px">🚧</div><div style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:8px">${a.label}: Ainda Não Liberado Para A Franquia</div></div></div>`;
+  _fqRpc('franqueado_registrar_tela',{p_tela:'cad-'+aba}).catch(()=>{});
+}
+// ---- fonte dos dados do mapa do ADM ----
+function _fqFaixasTabela(tabId){const x=_fqSnap?.faixas?.[tabId];if(!x)return[];const a=(x.faixas||[]).slice();a._kmAdicional=parseFloat(x.km_adicional)||0;return a;}
+async function _fqAtualizarTudo(){
+  const abrir=_fqMapaPrimeira;_fqMapaPrimeira=false;
+  const r=await _fqRpc('franqueado_painel_mapa',{p_tabelas:[TABELA_PAGAMENTO_ID,TABELA_COBRANCA_ID],p_abrir:abrir});
+  if(!r.ok){showNotif('Não Foi Possível Carregar O Mapa',r.error,'var(--red)');return;}
+  const d=r.data||{};_fqSnap=d;
+  allPedidos=Array.isArray(d.pedidos)?d.pedidos:[];_aplicarLockStatus(allPedidos);
+  _pedidosAtivosGlobal=Array.isArray(d.ativos)?d.ativos:[];
+  const _idsAtivos=new Set(_pedidosAtivosGlobal.map(p=>p.motoboy_id||p.entregador_id).filter(Boolean));
+  allMotoboys=(d.entregadores||[]).filter(e=>e.disponivel||_idsAtivos.has(e.id));
+  const _of={};(d.ofertas||[]).forEach(o=>{if(o.entregador_id)(_of[o.entregador_id]=_of[o.entregador_id]||[]).push({numero:o.numero||'',loja:o.loja||'Loja'});});
+  _ofertasAguardandoPorEntregador=_of;
+  allLojas=Array.isArray(d.lojas)?d.lojas:[];
+  _faixasPagamento=_fqFaixasTabela(TABELA_PAGAMENTO_ID);_faixasCobranca=_fqFaixasTabela(TABELA_COBRANCA_ID);
+  LIMITE_PEDIDOS_ALOCACAO_MANUAL=parseInt(d.config?.despacho_teto_ativos_total)||3;
+  verificarNovosProtos(allPedidos);_alertarPedidosApp(allPedidos);
+  const online=allMotoboys.filter(e=>e.disponivel||e.status==='ocupado').length;
+  const setVal=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
+  setVal('ms-online',online);setVal('ms-pedidos',allPedidos.length);
+  setVal('ms-preparo',allPedidos.filter(p=>getStatusKey(p)==='recebido').length);
+  setVal('ms-procurando',allPedidos.filter(p=>getStatusKey(p)==='pronto').length);
+  setVal('ms-rota',allPedidos.filter(p=>['aceito','chegou_local','em_rota','chegou_destino','retornando'].includes(getStatusKey(p))).length);
+  setVal('ms-finalizados',d.finalizados_hoje??0);setVal('ms-cancelados',d.cancelados_hoje??0);
+  const sel=document.getElementById('cr-loja-id');
+  if(sel&&sel.options.length<=1&&allLojas.length)sel.innerHTML='<option value="">Selecione A Loja...</option>'+allLojas.map(l=>`<option value="${l.id}">${_escHtml(l.nome||'')}</option>`).join('');
+  renderPedidosLista();if(map)atualizarMarcadores();
+  carregarTabelaMapa();
+  if(abrir&&map&&d.centro&&d.centro.lat!=null&&d.centro.lng!=null){map.setView([d.centro.lat,d.centro.lng],d.centro.zoom||13);_mapaJaCentralizado=true;}
+}
+// db()/dbRpc() do franqueado: leituras do mapa/despacho respondidas pela foto da cidade; escrita nunca sai do navegador
+function _fqQs(qs,campo){const m=String(qs||'').match(new RegExp('[?&]'+campo+'=([^&]+)'));return m?decodeURIComponent(m[1]):null;}
+function _fqDataBR(iso){const t=Date.parse(iso);return isNaN(t)?null:new Date(t-3*3600e3).toISOString().slice(0,10);}
+async function _fqDbGet(table,qs){
+  const d=_fqSnap||{};
+  if(table==='entregadores'){let a=(d.entregadores||[]).slice();const id=_fqQs(qs,'id');if(id)a=a.filter(e=>'eq.'+e.id===id);if(_fqQs(qs,'disponivel')==='eq.true')a=a.filter(e=>e.disponivel===true);return a;}
+  if(table==='lojas'){let a=(d.lojas||[]).slice();const id=_fqQs(qs,'id');if(id)a=a.filter(l=>'eq.'+l.id===id);return a;}
+  if(table==='configuracoes'){const k=(_fqQs(qs,'chave')||'').replace(/^eq\./,'');const v=d.config?.[k];return v==null?[]:[{chave:k,valor:String(v)}];}
+  if(table==='pedidos'){const m=String(qs).match(/or=\(motoboy_id\.eq\.([0-9a-f-]+),entregador_id\.eq\.\1\)/);if(!m)return[];const loja=(_fqQs(qs,'loja_id')||'').replace(/^eq\./,'');
+    return(d.ativos||[]).filter(p=>(p.motoboy_id===m[1]||p.entregador_id===m[1])&&(!loja||p.loja_id===loja)).map(p=>({id:p.id,loja_id:p.loja_id}));}
+  if(table==='saques'){
+    const q=String(qs);const tipo=q.includes('status=eq.pendente')?'pendentes':q.includes('status=eq.pago')?'pagos':q.includes('status=in.(pago,recusado)')?'historico':null;if(!tipo)return[];
+    const col=tipo==='pagos'?'aprovado_em':'updated_at';const de=q.match(new RegExp(col+'=gte\\.([^&]+)')),ate=q.match(new RegExp(col+'=lte\\.([^&]+)'));
+    const r=await _fqRpc('franqueado_saques',{p_tipo:tipo,p_de:de?_fqDataBR(decodeURIComponent(de[1])):null,p_ate:ate?_fqDataBR(decodeURIComponent(ate[1])):null});
+    if(!r.ok){showNotif('Não Foi Possível Carregar Os Saques',r.error,'var(--red)');return[];}
+    return Array.isArray(r.data)?r.data:[];
+  }
+  return[];   // o resto das tabelas: o franqueado não lê direto (trava do 03)
+}
+function _fqRpcLocal(fn,args){
+  const d=_fqSnap||{};
+  if(fn==='listar_bloqueios_loja')return(d.bloqueios||[]).filter(b=>b.loja_id===args?.p_loja_id);
+  if(fn==='entregador_bloqueado_na_loja')return(d.bloqueios||[]).some(b=>b.loja_id===args?.p_loja_id&&b.entregador_id===args?.p_entregador_id);
+  if(fn==='fechamento_status_loja')return null;
+  if(fn==='saldo_baixo_lista')return[];
+  return undefined;
+}
+// ---- ações do mapa do ADM pelas funções do 08 ----
+async function _fqAlocarAdm(pedidoId,motoboyId,motoboyNome,el,confirmado){
+  const _p=allPedidos.find(x=>x.id===pedidoId);
+  if(_p?.od_teste){showNotif('Pedido De Teste','Não Aloque Entregador: Use O Seletor De Status Para Testar.','var(--yellow)');return;}
+  if(el&&el.style){el.style.background='#1A56DB20';el.style.borderColor='var(--accent)';}
+  const r=await _fqRpc('franqueado_pedido_alocar',{p_pedido:pedidoId,p_entregador:motoboyId,p_confirmar:!!confirmado});
+  if(!r.ok&&!confirmado&&/^confirmar_/.test(r.hint||'')){if(confirm(r.error))return _fqAlocarAdm(pedidoId,motoboyId,motoboyNome,el,true);return;}
+  if(!r.ok){showNotif('Não Foi Possível Alocar',r.error,'var(--red)');return;}
+  showNotif('✅ Motoboy Alocado!',`${motoboyNome} foi designado`);
+  document.getElementById('modal-alocar-motoboy')?.classList.remove('open');await _fqAtualizarTudo();
+}
+const _FQ_STATUS_ACOES=['em_rota','finalizado','pronto','cancelado'];
+async function _fqStatusAdm(pedidoId,novoStatus){
+  try{fecharDropdownStatus();}catch(_){}
+  const p=allPedidos.find(x=>x.id===pedidoId)||{};
+  if(!_FQ_STATUS_ACOES.includes(novoStatus)){showNotif('🚧 Ainda Não Liberado','Pela franquia o status muda só para Em Rota, Finalizado, Pronto (antes da coleta) ou Cancelado.','var(--yellow)');return;}
+  return _fqMudarStatus(pedidoId,novoStatus,String(p.numero_loja||p.numero||'').replace(/[^\w-]/g,''));
+}
+// ---- Saque Rápido em leitura: pagar/recusar, caixa e lucro (taxa) bloqueados ----
+function _fqSrBloquear(){
+  if(currentPerfil!=='franqueado')return;
+  ['sr-card-caixa','sr-card-taxa'].forEach(id=>{const el=document.getElementById(id);if(el){el.textContent='🔒 Bloqueado';el.style.color='var(--text3)';el.style.fontSize='15px';}});
+  document.querySelectorAll('#app-body [onclick*="_aprovarSaquesRapidosSelecionados"],#app-body [onclick*="recusarSaqueRapido"],#app-body [onclick*="_srEditarCaixaToggle"],#app-body .sr-cb,#app-body #sr-sel-all').forEach(b=>{
+    b.style.opacity='.45';b.style.cursor='not-allowed';b.title='Bloqueado para a franquia';if(b.tagName==='INPUT')b.disabled=true;});
+}
+// ---- instalação: as funções do ADM ganham o desvio do franqueado (para os outros perfis nada muda) ----
+function _fqInstalarClone(){
+  const g=window,fq=()=>currentPerfil==='franqueado';
+  const embrulhar=(nome,desvio)=>{const orig=g[nome];if(typeof orig!=='function')return;g[nome]=function(...a){return fq()?desvio.apply(this,a):orig.apply(this,a);};g[nome]._fqOrig=orig;};
+  const naoLib={_criarEntregaRapida:['criar-entrega','Criar Entrega'],_abrirCriarEntregaTopbar:['criar-entrega','Criar Entrega'],_abrirChatAdmin:['chat','Chat'],
+    abrirEditarPedido:['editar-pedido','Editar Pedido'],confirmarPagamento:['confirmar-pagamento','Confirmar Pagamento'],dispararRota:['disparar-rota','Disparar Rota'],
+    _imprimirComanda:['imprimir-comanda','Imprimir Comanda'],_abrirSobDemanda:['editar-pedido','Entrega Sob Demanda'],
+    recusarSaqueRapido:['pagar-saque','Recusar Saque'],_aprovarSaquesRapidosSelecionados:['pagar-saque','Pagar Saque'],_srEditarCaixaToggle:['caixa-saque','Caixa Do Saque Rápido'],
+    _srSalvarCaixa:['caixa-saque','Caixa Do Saque Rápido'],_abrirModalRecargaPix:['wallet','Wallet']};
+  Object.entries(naoLib).forEach(([n,[t,r]])=>embrulhar(n,()=>_fqNaoLiberado(t,r)));
+  ['processarAutoPronto','processarPontosAutomaticos','_verificarAgendados','iniciarRealtimeSupabase','_atualizarAlertaSaqueRapidoMapa','logAcao','_fdCarregar'].forEach(n=>embrulhar(n,async()=>{}));
+  embrulhar('atualizarTudo',()=>_fqAtualizarTudo());
+  embrulhar('alocarMotoboy',(...a)=>_fqAlocarAdm(...a));
+  embrulhar('alterarStatusPedido',(id,st)=>_fqStatusAdm(id,st));
+  embrulhar('marcarPedidoPronto',id=>_fqStatusAdm(id,'pronto'));
+  embrulhar('_getFaixasPagamento',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_pagamento_id?_fqFaixasTabela(l.tabela_pagamento_id):_faixasPagamento;});
+  embrulhar('_getFaixasCobranca',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_cobranca_id?_fqFaixasTabela(l.tabela_cobranca_id):_faixasCobranca;});
+  embrulhar('_carregarOfertasAguardando',async()=>{});
+  embrulhar('db',async(table,method='GET',body,filters)=>{if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
+  embrulhar('dbPatch',async(table)=>{console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
+  const rpcOrig=g.dbRpc;if(typeof rpcOrig==='function'){g.dbRpc=async function(fn,args){if(fq()){const v=_fqRpcLocal(fn,args);if(v!==undefined)return v;}return rpcOrig.apply(this,arguments);};g.dbRpc._fqOrig=rpcOrig;}
+  embrulhar('renderMapaPage',function(){_fqMapaPrimeira=true;_fqSnap=null;return g.renderMapaPage._fqOrig.apply(this,arguments);});
+  ['_buscarSaquesRapidos','_srAplicarPeriodo','_srCarregarCaixa','renderSaqueRapidoPage'].forEach(n=>{const orig=g[n];if(typeof orig!=='function')return;
+    g[n]=async function(...a){const r=await orig.apply(this,a);_fqSrBloquear();return r;};g[n]._fqOrig=orig;});
+  const goOrig=g.goTab;g.goTab=function(...a){const r=goOrig.apply(this,a);if(fq()){const w=document.getElementById('topbar-saldo');if(w)w.style.display='none';}return r;};g.goTab._fqOrig=goOrig;
+}
+_fqInstalarClone();
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
 // pedido de loja de crédito sem saldo (tg_pedido_painel_checar_saldo, HINT
@@ -5181,7 +5325,8 @@ function renderNavSidebar(activeId){
       const ativo=item.submenu.some(x=>x.id===_navAtivo);
       return`<button class="nav-item${ativo?' active':''}" id="nav-btn-${item.id}" data-label="${item.label}" aria-label="${item.label}" onclick="_abrirNavPopover(event,'${item.id}')"><span class="nav-item-icon">${_icone(item.icon)}</span><span class="nav-item-label">${item.label}</span><span class="nav-item-seta" style="margin-left:auto;display:inline-flex;opacity:.6">${_icone('chevron-right',16)}</span></button>`;
     }
-    return`<button class="nav-item${_navAtivo===item.id?' active':''}" data-label="${item.label}" aria-label="${item.label}" onclick="navGoTab('${item.id}')"><span class="nav-item-icon">${_icone(item.icon)}</span><span class="nav-item-label">${item.label}</span>${badge}</button>`;
+    const _ativoNav=_navAtivo===item.id||(item.id==='fq-cadastros'&&['fq-lojas','fq-entregadores'].includes(_navAtivo));
+    return`<button class="nav-item${_ativoNav?' active':''}" data-label="${item.label}" aria-label="${item.label}" onclick="navGoTab('${item.id}')"><span class="nav-item-icon">${_icone(item.icon)}</span><span class="nav-item-label">${item.label}</span>${badge}${item.bloqueado?`<span title="Exclusivo da matriz" style="margin-left:auto;display:inline-flex;opacity:.6">${_icone('lock',14)}</span>`:''}</button>`;
   };
   const sair=`<button class="nav-item" data-label="Sair" aria-label="Sair" onclick="logout()" style="color:var(--red)"><span class="nav-item-icon">${_icone('log-out')}</span><span class="nav-item-label">Sair</span></button>`;
   if(currentPerfil==='loja'){
@@ -5593,7 +5738,7 @@ function goTab(id){
   // (barra chamada direta a telas com outras datas/relatórios/financeiro).
   if(currentPerfil==='suporte'&&!['mapa','pedidos'].includes(id))id='mapa';
   // Franqueado: só as 3 telas dele (qualquer outro link, inclusive o Mapa do topo, cai em Pedidos)
-  if(currentPerfil==='franqueado'){id=_FQ_EQUIV[id]||id;if(!_FQ_TELAS.includes(id))id='fq-pedidos';}
+  if(currentPerfil==='franqueado'){id=_FQ_EQUIV[id]||(String(id).startsWith('fq-')?id:'fq-'+id);if(!_FQ_TELAS.includes(id))id='fq-pedidos';}
   // Loja entra pela tela Início: o login (de produção e deste arquivo)
   // sempre chama goTab('mapa') — na PRIMEIRA navegação de cada login a loja
   // é desviada pra 'loja-inicio' antes de qualquer render (sem flash).
@@ -5618,7 +5763,7 @@ function goTab(id){
   clearInterval(_chatPollInterval);
   document.querySelectorAll('.tab-btn').forEach(el=>el.classList.remove('active'));
   const tb=document.getElementById('tab-'+id);if(tb)tb.classList.add('active');
-  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':()=>_fqRender('pedidos'),'fq-lojas':()=>_fqRender('lojas'),'fq-entregadores':()=>_fqRender('entregadores'),'fq-mapa':()=>_fqRender('mapa'),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':()=>_fqRender('metricas'),'fq-auditoria':()=>_fqRender('auditoria')};
+  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':()=>_fqRender('pedidos'),'fq-lojas':()=>_fqRender('lojas'),'fq-entregadores':()=>_fqRender('entregadores'),'fq-mapa':renderMapaPage,'fq-cadastros':()=>_fqRender('lojas'),'fq-saque-rapido':renderSaqueRapidoPage,...Object.fromEntries(NAV_ITEMS_ADM.filter(i=>!_FQ_LIGADAS.includes(i.id)).map(i=>['fq-'+i.id,()=>_fqPagina(i.id)])),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':()=>_fqRender('metricas'),'fq-auditoria':()=>_fqRender('auditoria')};
   if(pages[id])pages[id]();
   _mdIniciar();_mdWallet();setTimeout(_mdBotaoPainel,0);
 }
