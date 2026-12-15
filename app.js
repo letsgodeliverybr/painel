@@ -2355,7 +2355,7 @@ function _encerrarSessaoExpirada(motivo){
 }
 
 async function db(table,method='GET',body=null,filters='',tokenOverride){
-  const url=`${SB_URL}/rest/v1/${table}${filters}`;
+  const url=`${SB_URL}/rest/v1/${table}${_franquiaFiltroUrl(table,method,filters)}`;
   const h={'apikey':SB_KEY,'Authorization':await _authHeader(tokenOverride),'Content-Type':'application/json'};
   if(method==='POST'||method==='PATCH')h['Prefer']='return=representation';
   try{
@@ -2372,6 +2372,63 @@ async function db(table,method='GET',body=null,filters='',tokenOverride){
     return[];
   }
 }
+// ── Filtro por franquia (2026-12-15) ──
+// Opcional e só do ADM: o seletor no topo começa em "Todas as franquias" e aí NADA muda (o ADM e o
+// suporte da matriz veem e alteram tudo, sem trocar de conta). Escolhendo uma franquia, só as LEITURAS
+// (GET) das listas de pedidos, lojas, entregadores e do financeiro ficam naquela franquia. Gravações,
+// telas abertas por id e o suporte nunca são filtrados.
+let _franquiaFiltro=(()=>{try{return localStorage.getItem('lg_franquia_filtro')||'';}catch{return'';}})();
+let _franquiasLista=[];
+// fora da Matriz: id da loja/entregador → franquia (para filtrar faturas, créditos e saques)
+let _franquiaIds={lojas:null,entregadores:null};
+const _FRANQUIA_TAB_DIRETA=new Set(['pedidos','lojas','entregadores']);
+const _FRANQUIA_TAB_LOJA=new Set(['cobrancas_lojas','creditos_lojas']);
+const _FRANQUIA_TAB_ENT=new Set(['saques','creditos_entregadores']);
+const _FRANQUIA_UUID_NULO='00000000-0000-0000-0000-000000000000';
+function _franquiaFiltroUrl(table,method,filters){
+  const f=filters||'';
+  if(method!=='GET'||!_franquiaFiltro||currentPerfil!=='adm')return f;
+  if(/(^|[?&])franquia_id=/.test(f)||/(^|[?&])id=(eq|in)\./.test(f))return f;   // já filtrado ou aberto por id
+  const sep=f.includes('?')?'&':'?';
+  if(_FRANQUIA_TAB_DIRETA.has(table))return f+sep+'franquia_id=eq.'+_franquiaFiltro;
+  const campo=_FRANQUIA_TAB_LOJA.has(table)?'loja_id':_FRANQUIA_TAB_ENT.has(table)?'entregador_id':null;
+  if(!campo||new RegExp('(^|[?&])'+campo+'=(eq|in)\\.').test(f))return f;
+  const mapa=_franquiaIds[campo==='loja_id'?'lojas':'entregadores'];
+  if(!mapa)return f;
+  const fq=_franquiasLista.find(x=>x.id===_franquiaFiltro);
+  if(fq&&fq.matriz){const fora=Object.keys(mapa);return fora.length?f+sep+campo+'=not.in.('+fora.join(',')+')':f;}
+  const ids=Object.keys(mapa).filter(id=>mapa[id]===_franquiaFiltro);
+  return f+sep+campo+'=in.('+(ids.length?ids.join(','):_FRANQUIA_UUID_NULO)+')';
+}
+async function _franquiaIdsCarregar(){
+  const m=_franquiasLista.find(x=>x.matriz);if(!m){_franquiaIds={lojas:{},entregadores:{}};return;}
+  const [l,e]=await Promise.all([db('lojas','GET',null,`?select=id,franquia_id&franquia_id=neq.${m.id}`),
+                                 db('entregadores','GET',null,`?select=id,franquia_id&franquia_id=neq.${m.id}`)]);
+  _franquiaIds={lojas:Object.fromEntries((Array.isArray(l)?l:[]).map(x=>[x.id,x.franquia_id])),
+                entregadores:Object.fromEntries((Array.isArray(e)?e:[]).map(x=>[x.id,x.franquia_id]))};
+}
+let _franquiaMontadoPara=null;
+async function _franquiaFiltroMontar(){
+  const antigo=document.getElementById('franquia-filtro');
+  if(currentPerfil!=='adm'){if(antigo)antigo.remove();_franquiaMontadoPara=null;return;}
+  const chave=currentUser?.id||'';if(_franquiaMontadoPara===chave&&antigo)return;
+  _franquiaMontadoPara=chave;
+  const lista=await db('franquias','GET',null,'?select=id,nome,cidade,uf,matriz&order=matriz.desc,nome.asc');
+  _franquiasLista=Array.isArray(lista)?lista:[];
+  if(!_franquiasLista.length){if(antigo)antigo.remove();_franquiaFiltro='';return;}   // banco sem franquias: nada aparece
+  if(_franquiaFiltro&&!_franquiasLista.some(x=>x.id===_franquiaFiltro))_franquiaFiltro='';
+  const sel=antigo||document.createElement('select');sel.id='franquia-filtro';sel.title='Filtro por franquia (só leitura das listas)';
+  sel.innerHTML='<option value="">Todas as franquias</option>'+_franquiasLista.map(x=>`<option value="${x.id}">${_escHtml(x.matriz?`Matriz - ${x.cidade}`:x.nome)}</option>`).join('');
+  sel.value=_franquiaFiltro;_franquiaFiltroEstilo(sel);
+  sel.onchange=async()=>{_franquiaFiltro=sel.value;try{localStorage.setItem('lg_franquia_filtro',_franquiaFiltro);}catch{}
+    _franquiaFiltroEstilo(sel);if(_franquiaFiltro)await _franquiaIdsCarregar();goTab(_navAtivo);};
+  if(!antigo){const ui=document.querySelector('#app .topbar-right')||document.querySelector('.topbar-right');if(ui)ui.prepend(sel);}
+  if(_franquiaFiltro){await _franquiaIdsCarregar();goTab(_navAtivo);}
+}
+function _franquiaFiltroEstilo(sel){
+  sel.style.cssText='margin-right:10px;max-width:220px;background:var(--surface2);color:var(--text);border:1px solid '+(_franquiaFiltro?'var(--accent)':'var(--border)')+';border-radius:8px;padding:5px 8px;font-family:Inter,sans-serif;font-size:12px;font-weight:'+(_franquiaFiltro?'700':'500');
+}
+
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
 // pedido de loja de crédito sem saldo (tg_pedido_painel_checar_saldo, HINT
 // 'saldo_insuficiente') e db() engoliria a mensagem.
@@ -5255,6 +5312,7 @@ function goTab(id){
   // arquivo — goTab roda depois de qualquer login. Loja vê a tela do mapa
   // igual já via pelo Gestor de Pedidos (decisão do usuário: sem filtro).
   const _btnMapaTopo=document.getElementById('btn-ir-mapa');if(_btnMapaTopo&&currentPerfil)_btnMapaTopo.style.display='flex';
+  if(currentPerfil)_franquiaFiltroMontar().catch(()=>{});
   // Logo da barra do topo: no HTML de produção o clique abria o menu; agora
   // volta pra tela inicial do perfil (adm: Visão Executiva; loja/suporte:
   // mapa). Liga uma vez só.
