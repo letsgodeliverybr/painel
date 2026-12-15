@@ -11225,9 +11225,10 @@ async function abrirEditarLoja(lojaId){
 ${r2(fi('Nome Do Estabelecimento',inp('el-nome',l.nome)),fi('Razão Social',inp('el-razao-social',l.razao_social)))}
 ${r1(fi('Categoria',sel('el-categoria',l.categoria,[['','Selecione...'],...CATEGORIAS_LOJA.map(c=>[c,c])])))}
 ${r2(fi('Inscrição Estadual',inp('el-insc-estadual',l.inscricao_estadual)),fi('Inscrição Municipal',inp('el-insc-municipal',l.inscricao_municipal)))}
-${r1(fi('Endereço',`<input id="el-endereco" value="${v(l.endereco)}" data-orig="${v(l.endereco)}" placeholder="Rua, Número, Bairro" autocomplete="off" style="${is}" onfocus="iniciarAutocompleteEndereco('el-endereco','el-lat','el-lng','el-geo-feedback')"/><input type="hidden" id="el-lat" value="${l.latitude||''}"/><input type="hidden" id="el-lng" value="${l.longitude||''}"/>`))}
+${r1(fi('Endereço',`<input id="el-endereco" value="${v(l.endereco)}" data-orig="${v(l.endereco)}" placeholder="Rua, Número, Bairro" autocomplete="off" style="${is}" onfocus="iniciarAutocompleteEndereco('el-endereco','el-lat','el-lng','el-geo-feedback')" onblur="setTimeout(()=>_lojaCidadeAuto('el-endereco','el-cidade'),300)"/><input type="hidden" id="el-lat" value="${l.latitude||''}"/><input type="hidden" id="el-lng" value="${l.longitude||''}"/>`))}
 <div id="el-geo-feedback" style="font-size:11px;margin:-6px 0 6px;min-height:16px"></div>
-${r2(fi('CEP',inp('el-cep',l.cep,'00000-000')),fi('Complemento',inp('el-complemento',l.complemento)))}
+${r2(fi('CEP',inp('el-cep',l.cep,'00000-000')),fi('Cidade',`<input id="el-cidade" value="${v(l.cidade)}" data-orig="${v(l.cidade)}" placeholder="Preenchida Pelo Endereço" style="${is}" ${_lojaCidadePodeMudar()||!l.cidade?'':'readonly title="Só O ADM Ou O Suporte Da Matriz Mudam A Cidade (Ela Define A Franquia Da Loja)"'}/>`))}
+${r1(fi('Complemento',inp('el-complemento',l.complemento)))}
 ${r2(fi('Tipo De Cliente',sel('el-tipo-cliente',l.tipo_cliente,[['','Selecione...'],['COLETA_FIXA','Coleta Fixa'],['CLIENTE_FIXO','Cliente Fixo'],['CLIENTE_EVENTUAL','Cliente Eventual']])),fi('Responsável',inp('el-responsavel',l.responsavel)))}
 ${r2(fi('WhatsApp Da Loja',inp('el-telefone',l.telefone,'(16) 3333-3333')),fi('WhatsApp Financeiro',inp('el-celular',l.celular,'(16) 99999-9999')))}
 ${r1(fi('CPF Ou CNPJ',`<input id="el-documento" value="${v(l.documento)}" placeholder="000.000.000-00 Ou 00.000.000/0000-00" oninput="_maskDocumentoLoja(this)" style="${is}"/>`))}
@@ -11414,6 +11415,9 @@ async function salvarEdicaoLoja(lojaId){
     nome:g('el-nome'),razao_social:g('el-razao-social'),categoria:g('el-categoria')||null,
     inscricao_estadual:g('el-insc-estadual'),inscricao_municipal:g('el-insc-municipal'),
     endereco:g('el-endereco'),cep:g('el-cep'),complemento:g('el-complemento'),
+    ...(()=>{const c=document.getElementById('el-cidade');if(!c)return{};const n=c.value.trim(),o=(c.dataset.orig||'').trim();
+      // muda a Cidade: só ADM/suporte, ou preencher a que estava vazia; o banco confere de novo
+      return n!==o&&n&&(_lojaCidadePodeMudar()||!o)?{cidade:n}:{};})(),
     tipo_cliente:g('el-tipo-cliente')||null,responsavel:g('el-responsavel'),
     telefone:g('el-telefone'),celular:g('el-celular'),email:g('el-email'),
     documento:documentoDigits||null,
@@ -11462,6 +11466,29 @@ async function salvarEdicaoLoja(lojaId){
   if(fb)fb.innerHTML='<div style="color:#22c55e;font-size:13px">✅ Loja Atualizada!</div>';showNotif('✅ Loja Atualizada!',update.nome);
   setTimeout(()=>{document.getElementById('modal-editar-loja')?.classList.remove('open');_recarregarListaLojas();},1200);
 }
+// ── Cidade da loja (2026-12-15): define a franquia; o banco confere quem pode mudar ──
+function _lojaCidadeDoEndereco(txt){
+  const re=/,\s*(?:(?:km\s*)?\d[^,-]*-\s*)?([^,\d\s][^,]*?)\s+-\s+([A-Z]{2})\s*(?:,|$)/g;let m,ult=null;
+  while((m=re.exec(txt||''))!==null)ult=m[1].trim();
+  return ult||'';
+}
+const _lojaCidadePodeMudar=()=>currentPerfil==='adm'||currentPerfil==='suporte';
+// preenche a Cidade pelo endereço só se estiver vazia (nunca troca uma Cidade já escrita)
+function _lojaCidadeAuto(idEnd,idCid){
+  const e=document.getElementById(idEnd),c=document.getElementById(idCid);if(!e||!c||c.readOnly&&c.value)return;
+  if(!c.value.trim()){const x=_lojaCidadeDoEndereco(e.value);if(x)c.value=x;}
+}
+// Nova Loja: o formulário vem do HTML da Hostinger; o campo Cidade entra aqui, ao lado do CEP
+function _lojaCidadeInjetarNova(){
+  const cep=document.getElementById('loja-cep');if(!cep||document.getElementById('loja-cidade'))return;
+  const fi=cep.closest('.fi');if(!fi)return;
+  const novo=document.createElement('div');novo.className='fi';
+  novo.innerHTML='<label>Cidade</label><input id="loja-cidade" placeholder="Preenchida Pelo Endereço"/>';
+  fi.after(novo);
+  const end=document.getElementById('loja-endereco');if(end&&!end.dataset.cidade){end.dataset.cidade='1';end.addEventListener('blur',()=>setTimeout(()=>_lojaCidadeAuto('loja-endereco','loja-cidade'),300));}
+}
+document.addEventListener('DOMContentLoaded',()=>{try{_lojaCidadeInjetarNova();}catch{}});
+
 async function criarLoja(){
   const g=(id)=>document.getElementById(id)?.value||'';
   const nome=g('loja-nome'),email=g('loja-email'),senha=g('loja-senha');
@@ -11484,6 +11511,7 @@ async function criarLoja(){
     nome,razao_social:g('loja-razao-social'),categoria:g('loja-categoria')||null,
     inscricao_estadual:g('loja-insc-estadual'),inscricao_municipal:g('loja-insc-municipal'),
     endereco,cep:g('loja-cep'),complemento:g('loja-complemento'),
+    cidade:(g('loja-cidade')||_lojaCidadeDoEndereco(endereco)).trim()||null,
     tipo_cliente:g('loja-tipo-cliente')||null,responsavel:g('loja-responsavel'),
     telefone:g('loja-telefone'),celular:g('loja-celular'),email,
     pessoa_juridica:pj===''?null:pj==='true',
@@ -11568,7 +11596,7 @@ function _validarDocumentoLoja(v){
 // abaixo. Mesma ordem e mesmos dados de sempre: conta de login → geocodifica
 // se faltou lat/lng → lojas (em_analise, inativa) → usuarios_painel (inativo).
 // categoria (segmento escolhido no fluxo novo) é opcional — coluna já existe.
-async function _gravarCadastroLoja({nome,endereco,telefone,celular,responsavel,email,senha,documento,lat,lng,categoria},progresso){
+async function _gravarCadastroLoja({nome,endereco,telefone,celular,responsavel,email,senha,documento,lat,lng,categoria,cidade},progresso){
   const auth=await _criarContaAuth(email,senha);
   if(!auth.ok)return{ok:false,erro:auth.error};
   if(endereco&&(!lat||!lng)){
@@ -11580,6 +11608,7 @@ async function _gravarCadastroLoja({nome,endereco,telefone,celular,responsavel,e
   // Editar Loja se for o caso. Lojas existentes não mudam.
   const payload={nome,endereco,telefone,celular,responsavel,email,documento,ativo:false,ativo_app:false,tipo_cobranca:'credito',status_cadastro:'em_analise',latitude:lat||null,longitude:lng||null,created_at:_agoraBrasilia()};
   if(categoria)payload.categoria=categoria;
+  const cid=(cidade||_lojaCidadeDoEndereco(endereco)||'').trim();if(cid)payload.cidade=cid;   // vazia: o banco preenche
   const lojas=await db('lojas','POST',payload);
   if(!lojas||lojas.length===0)return{ok:false,erro:'Erro Ao Enviar Cadastro.'};
   // Login do painel pela função segura (cadastrar_loja_novoparceiro): força
@@ -11881,7 +11910,8 @@ function _clfEtapaHtml(){
   }else if(et.id==='endereco'){
     const loc=d.lat&&d.lng;
     campos=_clfCampo('rua','Rua',{valor:d.rua,ph:'Comece A Digitar E Escolha Na Lista',extra:'autocomplete="off" oninput="_clfEnderecoEditado()"',dica:loc?`${_icone('circle-check',13)} Endereço localizado no mapa`:'Escolher O Endereço Na Lista Ajuda A Localizar Sua Loja No Mapa.'})
-      +`<div class="clf-grid">${_clfCampo('bairro','Bairro',{valor:d.bairro,ph:'Ex.: Centro',extra:'oninput="_clfEnderecoEditado()"'})}${_clfCampo('numero','Número',{valor:d.numero,ph:'Ex.: 123',extra:'inputmode="numeric" maxlength="10" oninput="_clfEnderecoEditado()"'})}</div>`;
+      +`<div class="clf-grid">${_clfCampo('bairro','Bairro',{valor:d.bairro,ph:'Ex.: Centro',extra:'oninput="_clfEnderecoEditado()"'})}${_clfCampo('numero','Número',{valor:d.numero,ph:'Ex.: 123',extra:'inputmode="numeric" maxlength="10" oninput="_clfEnderecoEditado()"'})}</div>`
+      +_clfCampo('cidade','Cidade',{valor:d.cidade,ph:'Ex.: São José dos Campos',extra:'autocomplete="address-level2" maxlength="80"',dica:'Preenchida Sozinha Quando Você Escolhe O Endereço Na Lista.'});
   }else if(et.id==='contato'){
     campos=`<div class="clf-grid2">${_clfCampo('telefone','Telefone Da Loja',{valor:d.telefone,ph:'(16) 3333-3333',tipo:'tel',extra:'inputmode="tel" oninput="_clfMaskTel(this)"'})}${_clfCampo('celular','Telefone Financeiro',{valor:d.celular,ph:'(16) 99999-9999',tipo:'tel',extra:'inputmode="tel" oninput="_clfMaskTel(this)"'})}</div>`
       +_clfCampo('responsavel','Nome Do Responsável',{valor:d.responsavel,ph:'Nome Completo',extra:'autocomplete="name" maxlength="120"'});
@@ -11975,7 +12005,7 @@ function _clfAutocomplete(){
 }
 function _clfEnderecoEditado(){
   if(!_clf||!_clf.d.lat)return;
-  _clf.d.lat=null;_clf.d.lng=null;_clf.d.cidade='';_clf.d.uf='';
+  _clf.d.lat=null;_clf.d.lng=null;_clf.d.uf='';
   const dica=document.getElementById('clf-dica-rua');if(dica){dica.className='clf-dica';dica.textContent='Escolher O Endereço Na Lista Ajuda A Localizar Sua Loja No Mapa.';}
 }
 function _clfEnderecoCompleto(){
@@ -11988,7 +12018,7 @@ function _clfSalvarCampos(){
   if(!_clf||_clf.etapa<0||_clf.etapa>=_CLF_ETAPAS.length)return;
   const v=id=>document.getElementById('clf-'+id)?.value;
   const d=_clf.d;
-  for(const k of ['nome','rua','numero','bairro','telefone','celular','responsavel','documento','email']){const x=v(k);if(x!==undefined)d[k]=x;}
+  for(const k of ['nome','rua','numero','bairro','cidade','telefone','celular','responsavel','documento','email']){const x=v(k);if(x!==undefined)d[k]=x;}
   const s=document.getElementById('clf-senha');if(s)_clf.senha=s.value;
 }
 function _clfValidar(){
@@ -12026,7 +12056,7 @@ async function _clfEnviar(){
   _clf.enviando=true;_clf.erroGeral='';_clfRender();
   const res=await _gravarCadastroLoja({
     nome:d.nome.trim(),endereco:_clfEnderecoCompleto(),telefone:d.telefone.trim(),celular:d.celular.trim(),responsavel:d.responsavel.trim(),
-    email:d.email.trim(),senha:_clf.senha,documento:d.documento.replace(/\D/g,''),lat:d.lat||null,lng:d.lng||null,categoria:d.categoria,
+    email:d.email.trim(),senha:_clf.senha,documento:d.documento.replace(/\D/g,''),lat:d.lat||null,lng:d.lng||null,categoria:d.categoria,cidade:(d.cidade||'').trim()||null,
   },()=>{const b=document.getElementById('clf-enviar');if(b)b.textContent='Localizando Endereço...';}).catch(()=>({ok:false,erro:'Erro De Conexão.'}));
   if(!_clf)return; // fechou no meio
   _clf.enviando=false;
