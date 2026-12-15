@@ -2460,7 +2460,7 @@ async function _fqMapa(){
   body.innerHTML=`<div style="display:flex;flex-direction:column;height:100%;min-height:0">
     <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border)">
       <div style="font-weight:700">${_icone('map',18)} Mapa Ao Vivo</div><div id="fq-mapa-stats" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--text2)"></div>
-      <div style="margin-left:auto;font-size:11px;color:var(--text3)">Somente leitura · atualiza a cada 10 s <span id="fq-mapa-hora"></span></div></div>
+      <div style="margin-left:auto;font-size:11px;color:var(--text3)">Ações ficam no log · atualiza a cada 10 s <span id="fq-mapa-hora"></span></div></div>
     <div style="display:flex;flex:1;min-height:0"><div id="fq-map" style="flex:1;min-height:420px"></div>
       <div id="fq-mapa-lista" style="width:300px;max-width:40%;overflow-y:auto;border-left:1px solid var(--border);font-size:12px"></div></div></div>`;
   await _fqMapaAtualizar(true);
@@ -2493,7 +2493,7 @@ async function _fqMapaAtualizar(abrir){
   const h=document.getElementById('fq-mapa-hora');if(h)h.textContent='· '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
   const li=document.getElementById('fq-mapa-lista');
   if(li)li.innerHTML=peds.length?peds.map(p=>`<div style="padding:9px 12px;border-bottom:1px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:6px"><b>#${_escHtml(p.numero||'—')}</b><span style="font-weight:700;color:${p.status==='pronto'&&!p.entregador_id?'#ef4444':'var(--text2)'}">${_escHtml(_FQ_ST[p.status]||p.status)}</span></div>
-    <div style="color:var(--text2)">${_escHtml(p.loja||'—')}</div><div style="color:var(--text3)">${_escHtml(p.entregador||'Sem entregador')}</div></div>`).join('')
+    <div style="color:var(--text2)">${_escHtml(p.loja||'—')}</div><div style="color:var(--text3)">${_escHtml(p.entregador||'Sem entregador')}</div><div style="margin-top:4px">${_fqAcoes(p)}</div></div>`).join('')
     :'<div style="padding:24px;text-align:center;color:var(--text3)">Nenhum pedido em andamento</div>';
 }
 let _fqVisaoPeriodo='30d';
@@ -2574,7 +2574,7 @@ async function _fqRender(tela){
   if(_FQ_FASE1[tela])return _FQ_FASE1[tela]();
   const tit={pedidos:['package','Pedidos'],lojas:['store','Lojas'],entregadores:['bike','Entregadores']}[tela];
   body.innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone(tit[0],22)} ${tit[1]}</div>
-    <div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')} · Somente leitura</div></div>
+    <div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')} · ${tela==='lojas'?'Somente leitura':'Ações ficam registradas no log'}</div></div>
     <div id="fq-filtros"></div><div class="card"><div id="fq-lista"><div style="padding:32px;text-align:center;color:var(--text3)">Carregando...</div></div></div></div>`;
   if(tela==='pedidos')return _fqPedidos();
   const r=await _odRpc(tela==='lojas'?'franqueado_lojas':'franqueado_entregadores',{});
@@ -2609,7 +2609,7 @@ async function _fqAbrirEntregador(id){
   m.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-header"><span class="modal-title">${_icone('bike',18)} ${_escHtml(e.nome||'Entregador')}</span><button class="modal-close" onclick="document.getElementById('fq-modal-ent').classList.remove('open')">${_icone('x',16)}</button></div>
     <div class="modal-body" style="max-height:72vh;overflow-y:auto">${_FQ_CAMPOS.map(linha).join('')}
     ${docs?`<div style="margin-top:14px;font-size:12px;color:var(--text3);margin-bottom:6px">Documentos</div>${docs}`:''}
-    <div style="margin-top:14px;font-size:11px;color:var(--text3)">Somente leitura · esta abertura ficou registrada no log.</div></div></div>`;
+    ${_fqBotoesEntregador(e)}<div style="margin-top:14px;font-size:11px;color:var(--text3)">Esta abertura e cada alteração ficam registradas no log.</div></div></div>`;
   m.classList.add('open');
 }
 async function _fqPedidos(){
@@ -2627,9 +2627,97 @@ async function _fqPedidos(){
   if(!arr.length){box.innerHTML='<div style="padding:32px;text-align:center;color:var(--text3)">Nenhum pedido no período</div>';return;}
   const st=k=>{const s=TODOS_STATUS.find(x=>x.key===k)||{label:k,cor:'#64748b'};return`<span style="display:inline-block;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;background:${s.cor}22;color:${s.cor}">${_escHtml(s.label)}</span>`;};
   const fin=arr.filter(p=>p.status==='finalizado').length;
-  box.innerHTML=`<div style="padding:12px 18px;font-size:12px;color:var(--text3)">${arr.length} pedido(s) · ${fin} finalizado(s)</div><div style="overflow-x:auto"><table><thead><tr><th>Nº</th><th>Status</th><th>Loja</th><th>Entregador</th><th>Cliente</th><th>Endereço</th><th>Criado</th><th>Finalizado</th></tr></thead><tbody>${arr.map(p=>`<tr>
+  box.innerHTML=`<div style="padding:12px 18px;font-size:12px;color:var(--text3)">${arr.length} pedido(s) · ${fin} finalizado(s)</div><div style="overflow-x:auto"><table><thead><tr><th>Nº</th><th>Status</th><th>Loja</th><th>Entregador</th><th>Cliente</th><th>Endereço</th><th>Criado</th><th>Finalizado</th><th>Ações</th></tr></thead><tbody>${arr.map(p=>`<tr>
     <td style="font-weight:700">${_escHtml(p.numero||'—')}</td><td>${st(p.status)}</td><td>${_escHtml(p.loja||'—')}</td><td>${_escHtml(p.entregador||'—')}</td>
-    <td>${_escHtml(p.cliente||'—')}</td><td style="font-size:12px">${_escHtml(p.endereco||'—')}</td><td style="font-size:12px">${_fqHora(p.created_at)}</td><td style="font-size:12px">${_fqHora(p.finalizado_em)}</td></tr>`).join('')}</tbody></table></div>`;
+    <td>${_escHtml(p.cliente||'—')}</td><td style="font-size:12px">${_escHtml(p.endereco||'—')}</td><td style="font-size:12px">${_fqHora(p.created_at)}</td><td style="font-size:12px">${_fqHora(p.finalizado_em)}</td><td style="white-space:nowrap">${_fqAcoes(p)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// ── Ações do franqueado (2026-12-15, fase 2) — só pelas funções franqueado_* (o banco confere a franquia e registra no log) ──
+async function _fqRpc(fn,args){
+  if(!/^franqueado_[a-z_]+$/.test(fn))return{ok:false,error:'Função inválida.'};
+  try{
+    const r=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,{method:'POST',headers:{'apikey':SB_KEY,'Authorization':await _authHeader(),'Content-Type':'application/json'},body:JSON.stringify(args||{})});
+    const t=await r.text();let d=null;try{d=t?JSON.parse(t):null;}catch{}
+    return r.ok?{ok:true,data:d}:{ok:false,error:d?.message||`Erro ${r.status}`,hint:d?.hint||null};
+  }catch(e){return{ok:false,error:'Erro De Conexão.'};}
+}
+const _FQ_ATIVOS=['aceito','no_local','chegou_no_local','chegou_local','em_rota','chegou_destino','retornando'];
+function _fqAcoes(p){
+  if(!p||!p.id)return'';
+  const b=(txt,fn,cor='var(--text2)')=>`<button onclick="event.stopPropagation();${fn}" style="padding:3px 8px;margin:2px;border:1px solid var(--border);border-radius:6px;background:var(--surface2);color:${cor};font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">${txt}</button>`;
+  const id=p.id,n=String(p.numero||'').replace(/[^\w-]/g,''),out=[];
+  if(['pendente','pronto','aceito'].includes(p.status))out.push(b(p.status==='aceito'?'Trocar Entregador':'Alocar',`_fqAlocarAbrir('${id}','${n}')`,'var(--accent)'));
+  if(p.status==='aceito')out.push(b('Em Rota',`_fqMudarStatus('${id}','em_rota','${n}')`),b('Voltar P/ Pronto',`_fqMudarStatus('${id}','pronto','${n}')`));
+  if(_FQ_ATIVOS.includes(p.status))out.push(b('Finalizar',`_fqMudarStatus('${id}','finalizado','${n}')`,'#22c55e'));
+  if(['pendente','pronto','aceito','agendado','recebido'].includes(p.status)&&!['ifood','open_delivery'].includes(p.origem))out.push(b('Cancelar',`_fqMudarStatus('${id}','cancelado','${n}')`,'#ef4444'));
+  return out.join('');
+}
+function _fqRecarregar(){if(_navAtivo==='fq-mapa')_fqMapaAtualizar(false);else if(_navAtivo==='fq-pedidos')_fqPedidos();else if(_navAtivo==='fq-entregadores')_fqRender('entregadores');}
+async function _fqMudarStatus(id,status,numero){
+  let motivo=null;
+  if(status==='cancelado'){motivo=prompt(`Motivo Do Cancelamento Do Pedido #${numero}:`);if(motivo===null)return;}
+  else if(!confirm({em_rota:`Marcar O Pedido #${numero} Como Em Rota?`,finalizado:`Finalizar O Pedido #${numero}?`,pronto:`Voltar O Pedido #${numero} Para Pronto? O Entregador Sai Do Pedido.`}[status]))return;
+  const r=await _fqRpc('franqueado_pedido_status',{p_pedido:id,p_status:status,p_motivo:motivo});
+  if(!r.ok){showNotif('Não Foi Possível',r.error,'var(--red)');return;}
+  showNotif('✅ Pedido Atualizado',`#${numero}`,'var(--green)');_fqRecarregar();
+}
+async function _fqAlocarAbrir(id,numero){
+  const r=await _odRpc('franqueado_entregadores',{});
+  if(!r.ok){showNotif('Não Foi Possível',r.error,'var(--red)');return;}
+  const ents=(Array.isArray(r.data)?r.data:[]).filter(e=>e.aprovado&&e.status!=='bloqueado')
+    .sort((a,b)=>(b.disponivel===true)-(a.disponivel===true)||String(a.nome||'').localeCompare(String(b.nome||'')));
+  let m=document.getElementById('fq-modal-alocar');
+  if(!m){m=document.createElement('div');m.id='fq-modal-alocar';m.className='modal-overlay';document.body.appendChild(m);}
+  m.innerHTML=`<div class="modal" style="max-width:460px"><div class="modal-header"><span class="modal-title">${_icone('bike',18)} Alocar No Pedido #${_escHtml(numero)}</span><button class="modal-close" onclick="document.getElementById('fq-modal-alocar').classList.remove('open')">${_icone('x',16)}</button></div>
+    <div class="modal-body" style="max-height:60vh;overflow-y:auto">${ents.length?ents.map(e=>`<div onclick="_fqAlocar('${id}','${e.id}','${String(numero).replace(/[^\w-]/g,'')}')" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;cursor:pointer">
+      <span style="font-weight:600">${_escHtml(e.nome||'—')}</span><span style="font-size:11px;font-weight:700;color:${e.disponivel?'#22c55e':'var(--text3)'}">${e.disponivel?'Online':'Offline'}${e.em_processo?' · Em Entrega':''}</span></div>`).join('')
+      :'<div style="padding:20px;text-align:center;color:var(--text3)">Nenhum entregador aprovado nesta franquia</div>'}
+    <div style="font-size:11px;color:var(--text3);margin-top:8px">Só entregadores da sua cidade. A alocação fica registrada no log.</div></div></div>`;
+  m.classList.add('open');
+}
+async function _fqAlocar(id,ent,numero,confirmado=false){
+  const r=await _fqRpc('franqueado_pedido_alocar',{p_pedido:id,p_entregador:ent,p_confirmar:!!confirmado});
+  if(!r.ok&&!confirmado&&/^confirmar_/.test(r.hint||'')){if(confirm(r.error))return _fqAlocar(id,ent,numero,true);return;}
+  if(!r.ok){showNotif('Não Foi Possível Alocar',r.error,'var(--red)');return;}
+  document.getElementById('fq-modal-alocar')?.classList.remove('open');
+  showNotif('✅ Entregador Alocado',`${r.data?.entregador||''} · #${numero}`,'var(--green)');_fqRecarregar();
+}
+const _FQ_EDITAVEIS=[['nome','Nome'],['telefone','Telefone'],['rg','RG'],['data_nascimento','Nascimento','date'],['cnh','CNH'],['cnpj','CNPJ'],['cep','CEP'],['logradouro','Rua'],
+  ['numero_endereco','Número'],['complemento_end','Complemento'],['bairro','Bairro'],['modal_veiculo','Veículo'],['modelo_veiculo','Modelo'],['cor_veiculo','Cor'],['placa_veiculo','Placa']];
+let _fqEntAberto=null;
+function _fqBotoesEntregador(e){
+  _fqEntAberto=e;
+  const b=(txt,fn,cor)=>`<button onclick="${fn}" style="padding:7px 12px;border:none;border-radius:7px;background:${cor};color:#fff;font-size:12px;font-weight:700;cursor:pointer">${txt}</button>`;
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${!e.aprovado&&e.status!=='bloqueado'?b('Aprovar',`_fqEntAprovar('${e.id}')`,'#22c55e'):''}
+    ${e.status_cadastro!=='reprovado'?b('Reprovar',`_fqEntReprovar('${e.id}')`,'#ef4444'):''}${b('Editar Cadastro','_fqEntEditar()','#1A56DB')}</div>
+    <div style="font-size:11px;color:var(--text3);margin-top:6px">CPF, Pix, banco, e-mail, senha e bloqueio: só a matriz altera.</div>`;
+}
+async function _fqEntAprovar(id){
+  if(!confirm('Aprovar Este Entregador (Cadastro E Os 5 Documentos)?'))return;
+  const r=await _fqRpc('franqueado_entregador_aprovar',{p_entregador:id});
+  if(!r.ok){showNotif('Não Foi Possível',r.error,'var(--red)');return;}
+  showNotif('✅ Entregador Aprovado','','var(--green)');document.getElementById('fq-modal-ent')?.classList.remove('open');_fqRecarregar();
+}
+async function _fqEntReprovar(id){
+  const motivo=prompt('Motivo Da Reprovação (o entregador vê no app):');if(motivo===null)return;
+  const r=await _fqRpc('franqueado_entregador_reprovar',{p_entregador:id,p_motivo:motivo});
+  if(!r.ok){showNotif('Não Foi Possível',r.error,'var(--red)');return;}
+  showNotif('❌ Entregador Reprovado','','var(--red)');document.getElementById('fq-modal-ent')?.classList.remove('open');_fqRecarregar();
+}
+function _fqEntEditar(){
+  const e=_fqEntAberto;if(!e)return;const m=document.getElementById('fq-modal-ent');if(!m)return;
+  const ss='width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);border-radius:7px;padding:7px 9px;color:var(--text);font-size:13px';
+  m.querySelector('.modal-body').innerHTML=_FQ_EDITAVEIS.map(([k,l,t])=>`<div style="margin-bottom:8px"><label style="font-size:11px;color:var(--text3)">${l}</label>
+    <input id="fq-ed-${k}" type="${t||'text'}" value="${_escHtml(e[k]==null?'':String(e[k]).slice(0,t==='date'?10:200))}" style="${ss}"/></div>`).join('')
+    +`<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn-modal-cancel" onclick="_fqAbrirEntregador('${e.id}')">Voltar</button><button class="btn-modal-primary" onclick="_fqEntSalvar()">Salvar</button></div>`;
+}
+async function _fqEntSalvar(){
+  const e=_fqEntAberto;if(!e)return;const dados={};
+  _FQ_EDITAVEIS.forEach(([k,,t])=>{const el=document.getElementById('fq-ed-'+k);if(!el)return;const v=el.value.trim(),o=e[k]==null?'':String(e[k]).slice(0,t==='date'?10:200);if(v!==o)dados[k]=v;});
+  if(!Object.keys(dados).length){showNotif('Nada Mudou','','var(--text3)');return;}
+  const r=await _fqRpc('franqueado_entregador_editar',{p_entregador:e.id,p_dados:dados});
+  if(!r.ok){showNotif('Não Foi Possível Salvar',r.error,'var(--red)');return;}
+  showNotif('✅ Cadastro Atualizado',`${r.data?.alterados||0} campo(s)`,'var(--green)');_fqAbrirEntregador(e.id);_fqRecarregar();
 }
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
