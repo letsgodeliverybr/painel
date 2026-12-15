@@ -210,6 +210,9 @@ const NAV_ITEMS_LOJA_RODAPE=[
 ];
 const NAV_ITEMS_LOJA=[{id:'novo-pedido',icon:'➕',label:'Novo Pedido'},{id:'loja-pedidos',icon:'📦',label:'Meus Pedidos'},{id:'loja-mapa',icon:'🗺️',label:'Rastrear'},{id:'loja-relatorio',icon:'📈',label:'Relatório'}];
 const NAV_ITEMS_SUPORTE=[{id:'mapa',icon:'map',label:'Mapa Ao Vivo'},{id:'pedidos',icon:'package',label:'Pedidos'}];
+// Franqueado v1 (2026-12-15): só leitura, só a própria franquia (trava no banco)
+const NAV_ITEMS_FRANQUEADO=[{id:'fq-pedidos',icon:'package',label:'Pedidos'},{id:'fq-lojas',icon:'store',label:'Lojas'},{id:'fq-entregadores',icon:'bike',label:'Entregadores'}];
+const _FQ_TELAS=NAV_ITEMS_FRANQUEADO.map(i=>i.id);
 const tabsAdm=[{id:'mapa',icon:'🗺️',label:'Mapa Ao Vivo'},{id:'pedidos',icon:'📦',label:'Relatório Entregas'},{id:'cadastros',icon:'🗂️',label:'Cadastros'},{id:'logs',icon:'📋',label:'Logs'}];
 const tabsLojaAdm=[{id:'mapa',icon:'🗺️',label:'Mapa Ao Vivo'},{id:'pedidos',icon:'📦',label:'Relatório Entregas'},{id:'meu-cardapio',icon:'🍽️',label:'Meu Cardápio'}];
 const tabsLoja=[{id:'novo-pedido',icon:'➕',label:'Novo Pedido'},{id:'loja-pedidos',icon:'📦',label:'Meus Pedidos'},{id:'loja-mapa',icon:'🗺️',label:'Rastrear'},{id:'loja-relatorio',icon:'📈',label:'Relatório'}];
@@ -2427,6 +2430,73 @@ async function _franquiaFiltroMontar(){
 }
 function _franquiaFiltroEstilo(sel){
   sel.style.cssText='margin-right:10px;max-width:220px;background:var(--surface2);color:var(--text);border:1px solid '+(_franquiaFiltro?'var(--accent)':'var(--border)')+';border-radius:8px;padding:5px 8px;font-family:Inter,sans-serif;font-size:12px;font-weight:'+(_franquiaFiltro?'700':'500');
+}
+
+// ── Telas do franqueado (2026-12-15) — só leitura ──
+let _fqFranquia=null,_fqDe=null,_fqAte=null,_fqStatus='';
+const _fqHoje=()=>{const d=new Date(Date.now()-3*3600e3);return d.toISOString().slice(0,10);};
+const _fqHora=v=>v?String(v).replace('T',' ').slice(0,16).split(' ').map((x,i)=>i?x:x.split('-').reverse().join('/')).join(' '):'—';
+async function _fqRender(tela){
+  const body=document.getElementById('app-body');if(!body)return;
+  if(!_fqFranquia){const r=await _odRpc('franqueado_inicio',{});_fqFranquia=r.ok?r.data?.franquia:null;}
+  const tit={pedidos:['package','Pedidos'],lojas:['store','Lojas'],entregadores:['bike','Entregadores']}[tela];
+  body.innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone(tit[0],22)} ${tit[1]}</div>
+    <div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')} · Somente leitura</div></div>
+    <div id="fq-filtros"></div><div class="card"><div id="fq-lista"><div style="padding:32px;text-align:center;color:var(--text3)">Carregando...</div></div></div></div>`;
+  if(tela==='pedidos')return _fqPedidos();
+  const r=await _odRpc(tela==='lojas'?'franqueado_lojas':'franqueado_entregadores',{});
+  const box=document.getElementById('fq-lista');if(!box)return;
+  if(!r.ok){box.innerHTML=`<div style="padding:24px;color:#ef4444;font-size:13px">${_escHtml(r.error)}</div>`;return;}
+  const arr=Array.isArray(r.data)?r.data:[];
+  if(!arr.length){box.innerHTML=`<div style="padding:32px;text-align:center;color:var(--text3)">Nenhum${tela==='lojas'?'a loja':' entregador'} nesta franquia ainda</div>`;return;}
+  const sim=v=>v?'<span style="color:#22c55e;font-weight:700">Sim</span>':'<span style="color:var(--text3)">Não</span>';
+  box.innerHTML=tela==='lojas'
+    ?`<div style="overflow-x:auto"><table><thead><tr><th>Loja</th><th>Endereço</th><th>Telefone</th><th>Ativa</th><th>Cobrança</th><th>Finalizados no mês</th></tr></thead><tbody>${arr.map(l=>`<tr>
+      <td style="font-weight:600">${_escHtml(l.nome||'—')}</td><td style="font-size:12px">${_escHtml(l.endereco||'—')}</td><td>${_escHtml(l.telefone||'—')}</td>
+      <td>${sim(l.ativo)}</td><td>${_escHtml(l.tipo_cobranca||'—')}</td><td style="font-weight:700">${l.pedidos_mes??0}</td></tr>`).join('')}</tbody></table></div>`
+    :`<div style="padding:10px 18px;font-size:12px;color:var(--text3)">Clique no entregador para ver o cadastro completo (cada abertura fica registrada).</div><div style="overflow-x:auto"><table><thead><tr><th>Entregador</th><th>Telefone</th><th>Cadastro</th><th>Status</th><th>Disponível</th><th>Veículo</th><th>Última posição</th></tr></thead><tbody>${arr.map(e=>`<tr style="cursor:pointer" onclick="_fqAbrirEntregador('${e.id}')">
+      <td style="font-weight:600">${_escHtml(e.nome||'—')}</td><td>${_escHtml(e.telefone||'—')}</td><td>${_escHtml(e.aprovado?'Aprovado':(e.status_cadastro||'—'))}</td>
+      <td>${_escHtml(e.status||'—')}</td><td>${sim(e.disponivel)}</td><td>${_escHtml(e.modal||'—')}</td><td style="font-size:12px">${e.posicao_em?new Date(e.posicao_em).toLocaleString('pt-BR'):'—'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+// cadastro completo (CPF, Pix, endereço, documentos) — o banco só entrega o da própria franquia e registra quem abriu
+const _FQ_CAMPOS=[['nome','Nome'],['cpf','CPF'],['rg','RG'],['cnh','CNH'],['cnpj','CNPJ'],['data_nascimento','Nascimento'],['telefone','Telefone'],['email','E-mail'],
+  ['cep','CEP'],['logradouro','Rua'],['numero_endereco','Número'],['complemento','Complemento'],['bairro','Bairro'],
+  ['modal_veiculo','Veículo'],['modelo_veiculo','Modelo'],['cor_veiculo','Cor'],['placa_veiculo','Placa'],
+  ['tipo_chave_pix','Tipo Da Chave Pix'],['chave_pix','Chave Pix'],['banco','Banco'],['tipo_pagamento','Pagamento'],
+  ['status_cadastro','Cadastro'],['status','Status'],['saldo','Saldo'],['created_at','Cadastrado Em']];
+const _FQ_DOCS=[['foto_perfil','Foto'],['foto_cnh','CNH'],['foto_crlv','CRLV'],['foto_comprovante_residencia','Comprovante'],['foto_placa','Placa']];
+async function _fqAbrirEntregador(id){
+  const r=await _odRpc('franqueado_entregador_cadastro',{p_entregador:id});
+  if(!r.ok){showNotif('❌ Cadastro Indisponível',r.error,'var(--red)');return;}
+  const e=r.data||{};
+  let m=document.getElementById('fq-modal-ent');
+  if(!m){m=document.createElement('div');m.id='fq-modal-ent';m.className='modal-overlay';document.body.appendChild(m);}
+  const linha=([k,l])=>e[k]===null||e[k]===undefined||e[k]===''?'':`<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text3)">${l}</span><span style="font-weight:600;text-align:right;word-break:break-all">${_escHtml(String(e[k]))}</span></div>`;
+  const docs=_FQ_DOCS.filter(([k])=>e[k]).map(([k,l])=>`<button onclick="_verDocumento('${String(e[k]).replace(/'/g,"\\'")}')" style="padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface2);color:var(--text2);font-size:12px;font-weight:600;cursor:pointer">${l}</button>`).join(' ');
+  m.innerHTML=`<div class="modal" style="max-width:520px"><div class="modal-header"><span class="modal-title">${_icone('bike',18)} ${_escHtml(e.nome||'Entregador')}</span><button class="modal-close" onclick="document.getElementById('fq-modal-ent').classList.remove('open')">${_icone('x',16)}</button></div>
+    <div class="modal-body" style="max-height:72vh;overflow-y:auto">${_FQ_CAMPOS.map(linha).join('')}
+    ${docs?`<div style="margin-top:14px;font-size:12px;color:var(--text3);margin-bottom:6px">Documentos</div>${docs}`:''}
+    <div style="margin-top:14px;font-size:11px;color:var(--text3)">Somente leitura · esta abertura ficou registrada no log.</div></div></div>`;
+  m.classList.add('open');
+}
+async function _fqPedidos(){
+  _fqDe=_fqDe||_fqHoje();_fqAte=_fqAte||_fqHoje();
+  const f=document.getElementById('fq-filtros');
+  const ss='background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-family:Inter,sans-serif;font-size:13px';
+  if(f)f.innerHTML=`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+    <input type="date" id="fq-de" value="${_fqDe}" style="${ss}"> até <input type="date" id="fq-ate" value="${_fqAte}" style="${ss}">
+    <select id="fq-status" style="${ss}"><option value="">Todos os status</option>${TODOS_STATUS.map(s=>`<option value="${s.key}" ${_fqStatus===s.key?'selected':''}>${s.label}</option>`).join('')}</select>
+    <button class="btn-modal-primary" onclick="_fqDe=document.getElementById('fq-de').value;_fqAte=document.getElementById('fq-ate').value;_fqStatus=document.getElementById('fq-status').value;_fqPedidos()">Filtrar</button></div>`;
+  const r=await _odRpc('franqueado_pedidos',{p_de:_fqDe,p_ate:_fqAte,p_status:_fqStatus||null});
+  const box=document.getElementById('fq-lista');if(!box)return;
+  if(!r.ok){box.innerHTML=`<div style="padding:24px;color:#ef4444;font-size:13px">${_escHtml(r.error)}</div>`;return;}
+  const arr=Array.isArray(r.data)?r.data:[];
+  if(!arr.length){box.innerHTML='<div style="padding:32px;text-align:center;color:var(--text3)">Nenhum pedido no período</div>';return;}
+  const st=k=>{const s=TODOS_STATUS.find(x=>x.key===k)||{label:k,cor:'#64748b'};return`<span style="display:inline-block;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;background:${s.cor}22;color:${s.cor}">${_escHtml(s.label)}</span>`;};
+  const fin=arr.filter(p=>p.status==='finalizado').length;
+  box.innerHTML=`<div style="padding:12px 18px;font-size:12px;color:var(--text3)">${arr.length} pedido(s) · ${fin} finalizado(s)</div><div style="overflow-x:auto"><table><thead><tr><th>Nº</th><th>Status</th><th>Loja</th><th>Entregador</th><th>Cliente</th><th>Endereço</th><th>Criado</th><th>Finalizado</th></tr></thead><tbody>${arr.map(p=>`<tr>
+    <td style="font-weight:700">${_escHtml(p.numero||'—')}</td><td>${st(p.status)}</td><td>${_escHtml(p.loja||'—')}</td><td>${_escHtml(p.entregador||'—')}</td>
+    <td>${_escHtml(p.cliente||'—')}</td><td style="font-size:12px">${_escHtml(p.endereco||'—')}</td><td style="font-size:12px">${_fqHora(p.created_at)}</td><td style="font-size:12px">${_fqHora(p.finalizado_em)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
@@ -4882,7 +4952,7 @@ function renderNavSidebar(activeId){
   // deste repo) — troca pelo ícone Lucide aqui, uma vez.
   const _fechar=document.querySelector('#nav-sidebar .nav-sidebar-header button');
   if(_fechar&&_fechar.textContent.trim()==='✕')_fechar.innerHTML=_icone('x',20);
-  const items=currentPerfil==='adm'?NAV_ITEMS_ADM:currentPerfil==='loja'?NAV_ITEMS_LOJA_ADM:NAV_ITEMS_SUPORTE;
+  const items=currentPerfil==='adm'?NAV_ITEMS_ADM:currentPerfil==='loja'?NAV_ITEMS_LOJA_ADM:currentPerfil==='franqueado'?NAV_ITEMS_FRANQUEADO:NAV_ITEMS_SUPORTE;
   const body=document.getElementById('nav-sidebar-body');if(!body)return;
   const _navBtn=item=>{
     const badge=item.id==='cadastros'&&currentPerfil==='adm'&&_cadastrosEmAnaliseCount>0?`<span class="nav-badge" style="background:#ef4444;color:#fff;border-radius:12px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:auto">${_cadastrosEmAnaliseCount}</span>`:item.id==='financeiro'&&(_saquesPendentesCount+_faturasPendentesCount)>0?`<span class="nav-badge" title="${_saquesPendentesCount} Pagamento(s) + ${_faturasPendentesCount} Fatura(s) A Aprovar" style="background:#ef4444;color:#fff;border-radius:12px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:auto">${_saquesPendentesCount+_faturasPendentesCount}</span>`:item.id==='saque-rapido'&&_saquesRapidosPendentesCount>0?`<span class="nav-badge" style="background:#ef4444;color:#fff;border-radius:12px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:auto">${_saquesRapidosPendentesCount}</span>`:'';
@@ -5301,6 +5371,9 @@ function goTab(id){
   // 2026-11-12: lista fechada — o suporte só abre Mapa Ao Vivo e Pedidos
   // (barra chamada direta a telas com outras datas/relatórios/financeiro).
   if(currentPerfil==='suporte'&&!['mapa','pedidos'].includes(id))id='mapa';
+  // Franqueado: só as 3 telas dele (qualquer outro link, inclusive o Mapa do topo, cai em Pedidos)
+  if(currentPerfil==='franqueado'&&!_FQ_TELAS.includes(id))id='fq-pedidos';
+  const _btnMapaFq=document.getElementById('btn-ir-mapa');if(_btnMapaFq&&currentPerfil==='franqueado')setTimeout(()=>{_btnMapaFq.style.display='none';},0);
   // Loja entra pela tela Início: o login (de produção e deste arquivo)
   // sempre chama goTab('mapa') — na PRIMEIRA navegação de cada login a loja
   // é desviada pra 'loja-inicio' antes de qualquer render (sem flash).
@@ -5325,7 +5398,7 @@ function goTab(id){
   clearInterval(_chatPollInterval);
   document.querySelectorAll('.tab-btn').forEach(el=>el.classList.remove('active'));
   const tb=document.getElementById('tab-'+id);if(tb)tb.classList.add('active');
-  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage};
+  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':()=>_fqRender('pedidos'),'fq-lojas':()=>_fqRender('lojas'),'fq-entregadores':()=>_fqRender('entregadores')};
   if(pages[id])pages[id]();
   _mdIniciar();_mdWallet();setTimeout(_mdBotaoPainel,0);
 }
