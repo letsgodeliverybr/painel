@@ -749,7 +749,7 @@ function _bolhaChatHtml(m){
   // fosse do admin (bolha do lado errado) assim que 'entregador' virou um
   // valor possível. Só quem vê esse chat é loja (sua própria conversa) ou
   // adm/suporte (qualquer conversa) — entregador nunca abre essa tela.
-  const minhaMsg=souLoja?m.remetente_perfil==='loja':(m.remetente_perfil==='adm'||m.remetente_perfil==='suporte');
+  const minhaMsg=souLoja?m.remetente_perfil==='loja':currentPerfil==='franqueado'?m.remetente_perfil==='franqueado':(m.remetente_perfil==='adm'||m.remetente_perfil==='suporte');
   const nomeExibido=m.remetente_perfil==='loja'?(m.remetente_nome||'Loja')
     :m.remetente_perfil==='entregador'?(m.remetente_nome||'Entregador')
     :(m.remetente_nome||(m.remetente_perfil==='suporte'?'Suporte':'Admin'));
@@ -2827,6 +2827,7 @@ async function _fqStatusAdm(pedidoId,novoStatus){
   try{fecharDropdownStatus();}catch(_){}
   const p=allPedidos.find(x=>x.id===pedidoId)||{};
   if(!_FQ_STATUS_ACOES.includes(novoStatus)){showNotif('🚧 Ainda Não Liberado','Pela franquia o status muda só para Em Rota, Finalizado, Pronto (antes da coleta) ou Cancelado.','var(--yellow)');return;}
+  if(novoStatus==='cancelado'&&p.origem==='ifood'&&p.ifood_order_id)return _abrirCancelamentoIfood(pedidoId);
   return _fqMudarStatus(pedidoId,novoStatus,String(p.numero_loja||p.numero||'').replace(/[^\w-]/g,''));
 }
 // ---- Saque Rápido em leitura: pagar/recusar, caixa e lucro (taxa) bloqueados ----
@@ -2840,8 +2841,8 @@ function _fqSrBloquear(){
 function _fqInstalarClone(){
   const g=window,fq=()=>currentPerfil==='franqueado';
   const embrulhar=(nome,desvio)=>{const orig=g[nome];if(typeof orig!=='function')return;g[nome]=function(...a){return fq()?desvio.apply(this,a):orig.apply(this,a);};g[nome]._fqOrig=orig;};
-  const naoLib={_criarEntregaRapida:['criar-entrega','Criar Entrega'],_abrirCriarEntregaTopbar:['criar-entrega','Criar Entrega'],_abrirChatAdmin:['chat','Chat'],
-    abrirEditarPedido:['editar-pedido','Editar Pedido'],confirmarPagamento:['confirmar-pagamento','Confirmar Pagamento'],dispararRota:['disparar-rota','Disparar Rota'],
+  const naoLib={_cotarParceiro:['editar-pedido','Entrega Sob Demanda'],_confirmarEntregaParceira:['editar-pedido','Entrega Sob Demanda'],
+    _ifoodValidarCodigo:['editar-pedido','Código Do iFood'],confirmarPagamento:['confirmar-pagamento','Confirmar Pagamento'],dispararRota:['disparar-rota','Disparar Rota'],
     _imprimirComanda:['imprimir-comanda','Imprimir Comanda'],_abrirSobDemanda:['editar-pedido','Entrega Sob Demanda'],
     recusarSaqueRapido:['pagar-saque','Recusar Saque'],_aprovarSaquesRapidosSelecionados:['pagar-saque','Pagar Saque'],_srEditarCaixaToggle:['caixa-saque','Caixa Do Saque Rápido'],
     _srSalvarCaixa:['caixa-saque','Caixa Do Saque Rápido'],_abrirModalRecargaPix:['wallet','Wallet']};
@@ -2854,8 +2855,8 @@ function _fqInstalarClone(){
   embrulhar('_getFaixasPagamento',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_pagamento_id?_fqFaixasTabela(l.tabela_pagamento_id):_faixasPagamento;});
   embrulhar('_getFaixasCobranca',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_cobranca_id?_fqFaixasTabela(l.tabela_cobranca_id):_faixasCobranca;});
   embrulhar('_carregarOfertasAguardando',async()=>{});
-  embrulhar('db',async(table,method='GET',body,filters)=>{if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
-  embrulhar('dbPatch',async(table)=>{console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
+  embrulhar('db',async(table,method='GET',body,filters)=>{const _v11=await _fq11Db(table,method,body,filters);if(_v11!==undefined)return _v11;if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
+  embrulhar('dbPatch',async(table,body,filters)=>{const _v11=await _fq11Patch(table,body,filters);if(_v11!==undefined)return _v11;console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
   const rpcOrig=g.dbRpc;if(typeof rpcOrig==='function'){g.dbRpc=async function(fn,args){if(fq()){const v=_fqRpcLocal(fn,args);if(v!==undefined)return v;}return rpcOrig.apply(this,arguments);};g.dbRpc._fqOrig=rpcOrig;}
   embrulhar('renderMapaPage',function(){_fqMapaPrimeira=true;_fqSnap=null;return g.renderMapaPage._fqOrig.apply(this,arguments);});
   ['_buscarSaquesRapidos','_srAplicarPeriodo','_srCarregarCaixa','renderSaqueRapidoPage'].forEach(n=>{const orig=g[n];if(typeof orig!=='function')return;
@@ -2863,6 +2864,67 @@ function _fqInstalarClone(){
   const goOrig=g.goTab;g.goTab=function(...a){const r=goOrig.apply(this,a);if(fq()){const w=document.getElementById('topbar-saldo');if(w)w.style.display='none';}return r;};g.goTab._fqOrig=goOrig;
 }
 _fqInstalarClone();
+
+// franqueado 11 — Criar Entrega, Chat e Editar Pedido do ADM para o franqueado (só a cidade dele; funções franqueado_* do banco)
+function _fq11Qs(qs,k){const m=String(qs||'').match(new RegExp('[?&]'+k+'=([^&]+)'));return m?decodeURIComponent(m[1]):null;}
+async function _fq11PostPedido(body){
+  const r=await _fqRpc('franqueado_pedido_criar',{p_dados:body});
+  return r.ok?{ok:true,data:r.data?[r.data]:[]}:{ok:false,erro:r.error,hint:r.hint,data:[]};
+}
+async function _fq11Db(table,method,body,filters){
+  const m=String(method||'GET').toUpperCase();
+  if(table==='mensagens_chat'){
+    if(m==='POST'){
+      const tipo=body?.loja_id?'loja':'entregador',id=body?.loja_id||body?.entregador_id;
+      const r=await _fqRpc('franqueado_chat_enviar',{p_tipo:tipo,p_id:id,p_texto:body?.texto||''});
+      if(!r.ok){showNotif('Não Foi Possível Enviar',r.error,'var(--red)');return[];}
+      return[r.data];
+    }
+    const loja=(_fq11Qs(filters,'loja_id')||'').replace(/^eq\./,''),ent=(_fq11Qs(filters,'entregador_id')||'').replace(/^eq\./,'');
+    const r=loja||ent?await _fqRpc('franqueado_chat_mensagens',{p_tipo:loja?'loja':'entregador',p_id:loja||ent}):await _fqRpc('franqueado_chat_listar',{});
+    return r.ok&&Array.isArray(r.data)?r.data:[];
+  }
+  // aviso de endereço repetido do Criar Entrega: pedidos da loja nos últimos minutos, da foto da cidade
+  if(table==='pedidos'&&m==='GET'&&_fq11Qs(filters,'created_at')){
+    const loja=(_fq11Qs(filters,'loja_id')||'').replace(/^eq\./,''),desde=new Date((_fq11Qs(filters,'created_at')||'').replace(/^gte\./,''));
+    return((_fqSnap||{}).pedidos||[]).filter(p=>p.loja_id===loja&&new Date(p.created_at)>=desde)
+      .map(p=>({id:p.id,numero:p.numero,endereco:p.endereco,latitude:p.latitude,longitude:p.longitude}));
+  }
+  return undefined;
+}
+async function _fq11Patch(table,body,filters){
+  if(table==='mensagens_chat')return[];   // lidas: o banco marca ao abrir a conversa
+  if(table!=='pedidos')return undefined;
+  const id=(_fq11Qs(filters,'id')||'').replace(/^eq\./,'');
+  if(!id)return undefined;
+  const r=await _fqRpc('franqueado_pedido_editar',{p_pedido:id,p_dados:body||{}});
+  if(!r.ok){showNotif('Não Foi Possível Salvar',r.error,'var(--red)');return null;}
+  return[r.data];
+}
+function _fq11Instalar(){
+  const g=window,fq=()=>currentPerfil==='franqueado';
+  const postOrig=g._dbPostPedido;
+  if(typeof postOrig==='function'){g._dbPostPedido=function(body){return fq()?_fq11PostPedido(body):postOrig.apply(this,arguments);};g._dbPostPedido._fqOrig=postOrig;}
+  // funções do servidor chamadas direto do navegador: para o franqueado, o iFood passa pela função que confere a cidade; o resto fica bloqueado
+  const fetchOrig=g.fetch;
+  if(typeof fetchOrig==='function'){
+    g.fetch=async function(url,opts){
+      if(!fq()||typeof url!=='string'||!url.startsWith(SB_URL+'/functions/v1/'))return fetchOrig.apply(this,arguments);
+      const fn=url.slice((SB_URL+'/functions/v1/').length).split(/[?#]/)[0];
+      const resp=(j,st)=>new Response(JSON.stringify(j),{status:st,headers:{'Content-Type':'application/json'}});
+      if(fn==='ifood-cancelamento'||fn==='ifood-troca-endereco'){
+        let b={};try{b=JSON.parse(opts?.body||'{}');}catch(_){}
+        const acao=fn==='ifood-troca-endereco'?(b.action==='aceitar'?'troca_aceitar':'troca_rejeitar'):b.action;
+        const r=await _fqRpc('franqueado_ifood',{p_pedido:b.pedido_id,p_acao:acao,p_motivo:b.reason||null});
+        const j=r.ok?(r.data||{}):{ok:false,error:r.error};
+        return resp(j,r.ok&&j.ok?200:400);
+      }
+      return resp({ok:false,error:'Ainda não liberado para a franquia.'},403);
+    };
+    g.fetch._fqOrig=fetchOrig;
+  }
+}
+_fq11Instalar();
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
 // pedido de loja de crédito sem saldo (tg_pedido_painel_checar_saldo, HINT
