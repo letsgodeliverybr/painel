@@ -2851,7 +2851,7 @@ function _fqInstalarClone(){
     _ifoodValidarCodigo:['editar-pedido','Código Do iFood'],confirmarPagamento:['confirmar-pagamento','Confirmar Pagamento'],dispararRota:['disparar-rota','Disparar Rota'],
     _imprimirComanda:['imprimir-comanda','Imprimir Comanda'],_abrirSobDemanda:['editar-pedido','Entrega Sob Demanda'],
     recusarSaqueRapido:['pagar-saque','Recusar Saque'],_aprovarSaquesRapidosSelecionados:['pagar-saque','Pagar Saque'],_srEditarCaixaToggle:['caixa-saque','Caixa Do Saque Rápido'],
-    _srSalvarCaixa:['caixa-saque','Caixa Do Saque Rápido'],_abrirModalRecargaPix:['wallet','Wallet'],
+    _srSalvarCaixa:['caixa-saque','Caixa Do Saque Rápido'],
     abrirFinanceiroLoja:['wallet','Financeiro E Recarga Da Loja'],_abrirModalImportarLojas:['importar-rede','Importar Rede'],_recalcularEnderecosDadosPendentes:['recalcular-enderecos','Recalcular Endereços'],
     abrirNovoEntregador:['cad-entregadores-acao','Novo Entregador'],_toggleDisponivelEntregador:['cad-entregadores-acao','Disponível / Offline'],_toggleStatusEntregador:['cad-entregadores-acao','Bloquear / Desbloquear'],
     abrirModalUsuario:['cad-usuarios','Usuários'],abrirEditarUsuario:['cad-usuarios','Usuários'],abrirModalVendedor:['cad-vendedores','Vendedores']};
@@ -2876,7 +2876,7 @@ function _fqInstalarClone(){
   embrulhar('renderMapaPage',function(){_fqMapaPrimeira=true;_fqSnap=null;return g.renderMapaPage._fqOrig.apply(this,arguments);});
   ['_buscarSaquesRapidos','_srAplicarPeriodo','_srCarregarCaixa','renderSaqueRapidoPage'].forEach(n=>{const orig=g[n];if(typeof orig!=='function')return;
     g[n]=async function(...a){const r=await orig.apply(this,a);_fqSrBloquear();return r;};g[n]._fqOrig=orig;});
-  const goOrig=g.goTab;g.goTab=function(...a){const r=goOrig.apply(this,a);if(fq()){const w=document.getElementById('topbar-saldo');if(w)w.style.display='none';}return r;};g.goTab._fqOrig=goOrig;
+  const goOrig=g.goTab;g.goTab=function(...a){const r=goOrig.apply(this,a);if(fq())_fq17Topo();return r;};g.goTab._fqOrig=goOrig;
 }
 _fqInstalarClone();
 
@@ -3038,6 +3038,48 @@ function _fq18Instalar(){
   emb('abrirEditarLoja',async function(o,...a){_fq18EditarLoja++;try{return await o.apply(this,a);}finally{_fq18EditarLoja--;}});
 }
 _fq18Instalar();
+// franqueado 17 — topo do franqueado: Novo Pedido (modal do ADM, lojas da cidade, gravação do 11) e Wallet só da franquia (franqueado_wallet)
+async function _fq17Topo(){
+  const b=document.getElementById('btn-novo-pedido');if(b)b.style.display='flex';
+  const el=document.getElementById('topbar-saldo'),val=document.getElementById('saldo-valor');if(!el||!val)return;
+  el.style.display='flex';el.style.cursor='pointer';_lojaCreditoAtiva=false;
+  const r=await _fqRpc('franqueado_wallet',{p_resumo:true});
+  const tot=r.ok?(parseFloat(r.data?.total)||0):0;
+  val.textContent=(tot<0?'-':'')+Math.abs(tot).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  _mdWallet(null,true);   // mesmo visual do Wallet do ADM
+  el.title='Saldo das lojas de crédito da sua cidade';
+}
+async function _fq17Wallet(){
+  let m=document.getElementById('modal-fq-wallet');
+  if(!m){m=document.createElement('div');m.id='modal-fq-wallet';m.className='modal-overlay';document.body.appendChild(m);}
+  const fechar=`<button onclick="document.getElementById('modal-fq-wallet').classList.remove('open')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text3)" aria-label="Fechar">✕</button>`;
+  const cid=_fqFranquia?`${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'Sua Cidade';
+  m.innerHTML=`<div class="modal" role="dialog" aria-modal="true" style="max-width:760px"><div class="modal-header"><span class="modal-title">${_icone('wallet',18)} Wallet Da Franquia · ${_escHtml(cid)}</span>${fechar}</div>
+    <div class="modal-body" id="fq17-wallet"><div style="padding:32px;text-align:center;color:var(--text3)">Carregando...</div></div></div>`;
+  m.classList.add('open');
+  const r=await _fqRpc('franqueado_wallet',{});
+  const el=document.getElementById('fq17-wallet');if(!el)return;
+  if(!r.ok){el.innerHTML=`<div style="padding:24px;color:#ef4444">${_escHtml(r.error||'Não Foi Possível Carregar')}</div>`;return;}
+  const d=r.data||{},R=v=>{const n=parseFloat(v)||0;return(n<0?'-':'')+'R$ '+Math.abs(n).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});};
+  const cor=v=>(parseFloat(v)||0)<0?'#ef4444':(parseFloat(v)||0)<100?'#f59e0b':'#10b981';
+  const dt=x=>x?new Date(String(x).replace(' ','T')).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+  const card=(t,v,c)=>`<div class="card" style="padding:12px 14px;flex:1;min-width:140px"><div style="font-size:11px;color:var(--text3);font-weight:600">${t}</div><div style="font-size:20px;font-weight:800;margin-top:4px${c?';color:'+c:''}">${v}</div></div>`;
+  const lojas=Array.isArray(d.lojas)?d.lojas:[],mov=Array.isArray(d.movimentos)?d.movimentos:[];
+  const ORIG={recarga:'Recarga',estorno:'Estorno',entrega:'Entrega',ajuste:'Ajuste',ajuste_zerar_faturamento:'Ajuste'};
+  el.innerHTML=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">${card('Saldo Das Lojas De Crédito',R(d.total),cor(d.total))}${card('Lojas De Crédito',_fqN(d.lojas_credito))}${card('Saldo Baixo (< R$ 100)',_fqN(d.baixo),+d.baixo?'#f59e0b':'')}${card('Negativas',_fqN(d.negativas),+d.negativas?'#ef4444':'')}</div>
+    <div class="card" style="margin-bottom:14px"><div class="card-header"><span class="card-title">🏪 Lojas Da Cidade</span></div><div style="overflow-x:auto"><table><thead><tr><th>Loja</th><th>Cobrança</th><th style="text-align:right">Saldo</th><th>Última Recarga</th></tr></thead><tbody>
+    ${lojas.length?lojas.map(l=>`<tr><td style="font-weight:600">${_escHtml(l.nome)}${l.ativo?'':' <span style="font-size:11px;color:var(--text3)">(inativa)</span>'}${l.em_rede?' <span style="font-size:11px;color:var(--text3)">(rede)</span>':''}</td><td>${l.tipo_cobranca==='credito'?'Crédito':'Faturamento'}</td><td style="text-align:right;font-weight:700;color:${l.tipo_cobranca==='credito'?cor(l.saldo):'var(--text3)'}">${l.tipo_cobranca==='credito'?R(l.saldo):'—'}</td><td style="font-size:12px">${dt(l.ultima_recarga)}</td></tr>`).join(''):'<tr><td colspan="4" style="text-align:center;color:var(--text3);padding:16px">Nenhuma Loja</td></tr>'}</tbody></table></div></div>
+    <div class="card"><div class="card-header"><span class="card-title">🧾 Últimas Movimentações</span></div><div style="overflow-x:auto"><table><thead><tr><th>Quando</th><th>Loja</th><th>Tipo</th><th>Descrição</th><th style="text-align:right">Valor</th></tr></thead><tbody>
+    ${mov.length?mov.map(x=>`<tr><td style="font-size:12px;white-space:nowrap">${dt(x.em)}</td><td>${_escHtml(x.loja)}</td><td>${_escHtml(ORIG[x.origem]||x.origem||'—')}</td><td style="font-size:12px">${_escHtml(x.descricao||'')}</td><td style="text-align:right;font-weight:700;color:${x.tipo==='debito'?'#ef4444':'#10b981'}">${x.tipo==='debito'?'-':'+'} ${R(x.valor).replace('-','')}</td></tr>`).join(''):'<tr><td colspan="5" style="text-align:center;color:var(--text3);padding:16px">Nenhuma Movimentação</td></tr>'}</tbody></table></div></div>
+    <div style="font-size:11px;color:var(--text3);margin-top:10px">Recargas são feitas pela própria loja no painel dela.</div>`;
+}
+function _fq17Instalar(){
+  const g=window,fq=()=>currentPerfil==='franqueado';
+  const emb=(n,d)=>{const o=g[n];if(typeof o!=='function')return;g[n]=function(...a){return fq()?d.apply(this,a):o.apply(this,a);};g[n]._fqOrig=o._fqOrig||o;};
+  emb('_abrirModalRecargaPix',()=>_fq17Wallet());   // o clique no Wallet abre o Wallet da franquia (sem recarga)
+  emb('_carregarSaldoTopbar',()=>_fq17Topo());
+}
+_fq17Instalar();
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
 // pedido de loja de crédito sem saldo (tg_pedido_painel_checar_saldo, HINT
@@ -3358,7 +3400,7 @@ async function abrirModal(id){
       // abertura. Agora SEMPRE reconstrói o form do zero, toda vez que o
       // modal abre — cada abertura é um estado novo, sem resíduo.
       if(!modalBody)return;
-      const isAdm=currentPerfil==='adm'||currentPerfil==='suporte';
+      const isAdm=currentPerfil==='adm'||currentPerfil==='suporte'||currentPerfil==='franqueado';   // franqueado 17: lojas da cidade
       const lojas=isAdm?await db('lojas','GET',null,'?ativo=eq.true&order=nome.asc'):[];
       _npLojasData=lojas;
       const lojaNome=!isAdm?(allLojas.find(l=>l.id===currentUser?.loja_id)?.nome||'Minha Loja'):'';
@@ -5644,7 +5686,7 @@ async function fazerLogin(){
   const badge=document.getElementById('user-perfil-badge');badge.className='user-perfil-badge '+badgeMap[currentPerfil];badge.textContent=labelMap[currentPerfil];
   _lojaLoginRecente=true;
   renderTabs();setTimeout(()=>goTab(currentPerfil==='adm'?'ceo':'mapa'),100);
-  const btnNovo=document.getElementById('btn-novo-pedido');if(btnNovo)btnNovo.style.display=currentPerfil==='adm'||currentPerfil==='loja'?'flex':'none';
+  const btnNovo=document.getElementById('btn-novo-pedido');if(btnNovo)btnNovo.style.display=currentPerfil==='adm'||currentPerfil==='loja'||currentPerfil==='franqueado'?'flex':'none';   // franqueado 17
   const btnCriarTop=document.getElementById('btn-criar-entrega-topbar');if(btnCriarTop)btnCriarTop.style.display='none'; // 2026-11-12: era só do suporte, que não cria mais entrega
   const btnIrMapa=document.getElementById('btn-ir-mapa');if(btnIrMapa)btnIrMapa.style.display='flex';
   _carregarSaldoTopbar();
@@ -7946,7 +7988,7 @@ async function _criarPedidoInterno(){
   if(!endereco){showNotif('Erro','Endereço Obrigatório','var(--red)');return;}
   if(!cliente.trim()){showNotif('Erro','Nome Do Cliente Obrigatório','var(--red)');return;}
   if(!complemento){showNotif('Erro','Complemento Obrigatório','var(--red)');return;}
-  if(currentPerfil==='adm'&&!lojaIdSel){showNotif('Erro','Selecione A Loja','var(--red)');return;}
+  if((currentPerfil==='adm'||currentPerfil==='franqueado')&&!lojaIdSel){showNotif('Erro','Selecione A Loja','var(--red)');return;}
   if(agendarOn&&!agendadoParaVal){showNotif('Erro','Informe Data/Hora Do Agendamento','var(--red)');return;}
   if(agendarOn&&!_agendamentoNoFuturo(agendadoParaVal)){showNotif('Erro','O Horário Do Agendamento Já Passou — Confira A Data E Hora','var(--red)');return;}
   const fb=document.getElementById('np-feedback');
@@ -19154,7 +19196,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     document.getElementById('user-nome').textContent=currentUser.nome;
     const badgeMap={adm:'badge-adm',loja:'badge-loja',suporte:'badge-suporte'},labelMap={adm:'ADM',loja:'LOJA',suporte:'SUPORTE'};
     const badge=document.getElementById('user-perfil-badge');badge.className='user-perfil-badge '+(badgeMap[currentPerfil]||'');badge.textContent=labelMap[currentPerfil]||currentPerfil;
-    const btnNovo=document.getElementById('btn-novo-pedido');if(btnNovo)btnNovo.style.display=currentPerfil==='adm'||currentPerfil==='loja'?'flex':'none';
+    const btnNovo=document.getElementById('btn-novo-pedido');if(btnNovo)btnNovo.style.display=currentPerfil==='adm'||currentPerfil==='loja'||currentPerfil==='franqueado'?'flex':'none';   // franqueado 17
     const btnCriarTop2=document.getElementById('btn-criar-entrega-topbar');if(btnCriarTop2)btnCriarTop2.style.display='none'; // 2026-11-12: idem
     const btnIrMapa2=document.getElementById('btn-ir-mapa');if(btnIrMapa2)btnIrMapa2.style.display='flex';
     renderTabs();setTimeout(()=>{goTab(currentPerfil==='adm'?'ceo':'mapa');_carregarSaldoTopbar();},150);
