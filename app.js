@@ -2656,7 +2656,7 @@ function _fqAcoes(p){
   if(['pendente','pronto','aceito','agendado','recebido'].includes(p.status)&&!['ifood','open_delivery'].includes(p.origem))out.push(b('Cancelar',`_fqMudarStatus('${id}','cancelado','${n}')`,'#ef4444'));
   return out.join('');
 }
-function _fqRecarregar(){if(_navAtivo==='fq-mapa')atualizarTudo();else if(_navAtivo==='fq-pedidos')_fqPedidos();else if(_navAtivo==='fq-entregadores')_fqRender('entregadores');}
+function _fqRecarregar(){if(_navAtivo==='fq-mapa')atualizarTudo();else if(_navAtivo==='fq-pedidos')_fqPedidos();else if(['fq-cadastros','fq-lojas','fq-entregadores'].includes(_navAtivo))renderCadastrosPage();}
 async function _fqMudarStatus(id,status,numero){
   let motivo=null;
   if(status==='cancelado'){motivo=prompt(`Motivo Do Cancelamento Do Pedido #${numero}:`);if(motivo===null)return;}
@@ -2730,7 +2730,7 @@ async function _fqEntSalvar(){
 let _fqSnap=null,_fqMapaPrimeira=false;
 function _fqCabFranquia(){return`<div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')}</div>`;}
 function _fqNaoLiberado(tela,rotulo){
-  const bloq=['wallet','pagar-saque','caixa-saque','taxa-saque'].includes(tela);
+  const bloq=['wallet','pagar-saque','caixa-saque','taxa-saque','importar-rede','recalcular-enderecos','senha-loja'].includes(tela);
   showNotif(bloq?'🔒 Bloqueado Para A Franquia':'🚧 Ainda Não Liberado',`${rotulo||'Esta ação'}: ${bloq?'exclusivo da matriz.':'ainda não foi liberado para a franquia.'}`,'var(--yellow)');
   _fqRpc('franqueado_registrar_tela',{p_tela:tela}).catch(()=>{});
 }
@@ -2804,6 +2804,7 @@ async function _fqDbGet(table,qs){
   return[];   // o resto das tabelas: o franqueado não lê direto (trava do 03)
 }
 function _fqRpcLocal(fn,args){
+  const _v12=_fq12Rpc(fn,args);if(_v12!==undefined)return _v12;
   const d=_fqSnap||{};
   if(fn==='listar_bloqueios_loja')return(d.bloqueios||[]).filter(b=>b.loja_id===args?.p_loja_id);
   if(fn==='entregador_bloqueado_na_loja')return(d.bloqueios||[]).some(b=>b.loja_id===args?.p_loja_id&&b.entregador_id===args?.p_entregador_id);
@@ -2845,7 +2846,14 @@ function _fqInstalarClone(){
     _ifoodValidarCodigo:['editar-pedido','Código Do iFood'],confirmarPagamento:['confirmar-pagamento','Confirmar Pagamento'],dispararRota:['disparar-rota','Disparar Rota'],
     _imprimirComanda:['imprimir-comanda','Imprimir Comanda'],_abrirSobDemanda:['editar-pedido','Entrega Sob Demanda'],
     recusarSaqueRapido:['pagar-saque','Recusar Saque'],_aprovarSaquesRapidosSelecionados:['pagar-saque','Pagar Saque'],_srEditarCaixaToggle:['caixa-saque','Caixa Do Saque Rápido'],
-    _srSalvarCaixa:['caixa-saque','Caixa Do Saque Rápido'],_abrirModalRecargaPix:['wallet','Wallet']};
+    _srSalvarCaixa:['caixa-saque','Caixa Do Saque Rápido'],_abrirModalRecargaPix:['wallet','Wallet'],
+    abrirFinanceiroLoja:['wallet','Financeiro E Recarga Da Loja'],_abrirModalImportarLojas:['importar-rede','Importar Rede'],_recalcularEnderecosDadosPendentes:['recalcular-enderecos','Recalcular Endereços'],
+    abrirNovoEntregador:['cad-entregadores-acao','Novo Entregador'],_toggleDisponivelEntregador:['cad-entregadores-acao','Disponível / Offline'],_toggleStatusEntregador:['cad-entregadores-acao','Bloquear / Desbloquear'],
+    abrirModalUsuario:['cad-usuarios','Usuários'],abrirEditarUsuario:['cad-usuarios','Usuários'],abrirModalVendedor:['cad-vendedores','Vendedores']};
+  embrulhar('abrirEditarEntregador',id=>_fqAbrirEntregador(id));
+  embrulhar('_abrirDropdownCadastro',(ev,id)=>{ev?.stopPropagation?.();return _fqAbrirEntregador(id);});
+  embrulhar('abrirEditarLoja',async function(...a){const r=await g.abrirEditarLoja._fqOrig.apply(this,a);document.getElementById('el-nova-senha')?.closest('.fi')?.remove();return r;});
+  embrulhar('salvarEdicaoLoja',function(...a){if(document.getElementById('el-nova-senha')?.value){_fqNaoLiberado('senha-loja','Trocar Senha Da Loja');return;}return g.salvarEdicaoLoja._fqOrig.apply(this,a);});
   Object.entries(naoLib).forEach(([n,[t,r]])=>embrulhar(n,()=>_fqNaoLiberado(t,r)));
   ['processarAutoPronto','processarPontosAutomaticos','_verificarAgendados','iniciarRealtimeSupabase','_atualizarAlertaSaqueRapidoMapa','logAcao','_fdCarregar'].forEach(n=>embrulhar(n,async()=>{}));
   embrulhar('atualizarTudo',()=>_fqAtualizarTudo());
@@ -2855,8 +2863,8 @@ function _fqInstalarClone(){
   embrulhar('_getFaixasPagamento',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_pagamento_id?_fqFaixasTabela(l.tabela_pagamento_id):_faixasPagamento;});
   embrulhar('_getFaixasCobranca',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_cobranca_id?_fqFaixasTabela(l.tabela_cobranca_id):_faixasCobranca;});
   embrulhar('_carregarOfertasAguardando',async()=>{});
-  embrulhar('db',async(table,method='GET',body,filters)=>{const _v11=await _fq11Db(table,method,body,filters);if(_v11!==undefined)return _v11;if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
-  embrulhar('dbPatch',async(table,body,filters)=>{const _v11=await _fq11Patch(table,body,filters);if(_v11!==undefined)return _v11;console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
+  embrulhar('db',async(table,method='GET',body,filters)=>{const _v12=await _fq12Db(table,method,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Db(table,method,body,filters);if(_v11!==undefined)return _v11;if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
+  embrulhar('dbPatch',async(table,body,filters)=>{const _v12=await _fq12Patch(table,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Patch(table,body,filters);if(_v11!==undefined)return _v11;console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
   const rpcOrig=g.dbRpc;if(typeof rpcOrig==='function'){g.dbRpc=async function(fn,args){if(fq()){const v=_fqRpcLocal(fn,args);if(v!==undefined)return v;}return rpcOrig.apply(this,arguments);};g.dbRpc._fqOrig=rpcOrig;}
   embrulhar('renderMapaPage',function(){_fqMapaPrimeira=true;_fqSnap=null;return g.renderMapaPage._fqOrig.apply(this,arguments);});
   ['_buscarSaquesRapidos','_srAplicarPeriodo','_srCarregarCaixa','renderSaqueRapidoPage'].forEach(n=>{const orig=g[n];if(typeof orig!=='function')return;
@@ -2866,6 +2874,58 @@ function _fqInstalarClone(){
 _fqInstalarClone();
 
 // franqueado 11 — Criar Entrega, Chat e Editar Pedido do ADM para o franqueado (só a cidade dele; funções franqueado_* do banco)
+// franqueado 12 — Cadastros do ADM para o franqueado (só a cidade dele; funções franqueado_cad_* e franqueado_loja_* do banco)
+async function _fq12Get(fn,args){const r=await _fqRpc(fn,args||{});if(!r.ok){showNotif('Não Foi Possível Carregar',r.error,'var(--red)');return null;}return r.data;}
+async function _fq12Db(table,method,body,filters){
+  const m=String(method||'GET').toUpperCase(),qs=String(filters||''),eq=k=>{const v=_fq11Qs(qs,k);return v&&v.startsWith('eq.')?v.slice(3):null;};
+  if(m==='GET'){
+    if(table==='lojas'){
+      if(/rede_credito_id=/.test(qs))return[];   // carteira de rede: só o ADM
+      let a=await _fq12Get('franqueado_cad_lojas');if(!Array.isArray(a))return[];
+      const id=eq('id'),st=eq('status_cadastro');if(id)a=a.filter(l=>l.id===id);if(st)a=a.filter(l=>l.status_cadastro===st);
+      if(/vendedor_id=not\.is\.null/.test(qs))a=a.filter(l=>l.vendedor_id);if(/ativo=eq\.true/.test(qs))a=a.filter(l=>l.ativo);
+      if(/tipo_cobranca=eq\.credito/.test(qs))a=a.filter(l=>l.tipo_cobranca==='credito');
+      return a;
+    }
+    // entregadores: só a lista de Cadastros e os bloqueados do Editar Loja (o resto continua pela foto do mapa)
+    if(table==='entregadores'&&(/^\?select=\*/.test(qs)||qs==='?select=id,nome,telefone,status&order=nome.asc')){const a=await _fq12Get('franqueado_cad_entregadores');return Array.isArray(a)?a:[];}
+    if(table==='clientes_app'){const a=await _fq12Get('franqueado_cad_clientes');return Array.isArray(a)?a:[];}
+    if(table==='usuarios_painel'){const a=await _fq12Get('franqueado_cad_usuarios');return Array.isArray(a)?a:[];}
+    if(table==='vendedores'||table==='cargos_comerciais'){const d=await _fq12Get('franqueado_cad_vendedores');const a=(d||{})[table==='vendedores'?'vendedores':'cargos'];return Array.isArray(a)?a:[];}
+    if(table==='tabelas_preco'){const a=await _fq12Get('franqueado_cad_tabelas',{p_tipo:eq('tipo')});return Array.isArray(a)?a:[];}
+    return undefined;
+  }
+  if(m==='POST'&&table==='lojas'){const r=await _fqRpc('franqueado_loja_criar',{p_dados:body});if(!r.ok){showNotif('Não Foi Possível Cadastrar A Loja',r.error,'var(--red)');return[];}return[r.data];}
+  if(m==='POST'&&table==='usuarios_painel'&&body?.perfil==='loja'){
+    const r=await _fqRpc('franqueado_loja_login',{p_loja:body.loja_id,p_user:body.id,p_nome:body.nome,p_email:body.email,p_senha:body.senha});
+    if(!r.ok){showNotif('Loja Criada, Mas O Login Não',r.error,'var(--red)');return[];}return[r.data];
+  }
+  return undefined;
+}
+async function _fq12Patch(table,body,filters){
+  const qs=String(filters||'');
+  if(table==='lojas'){
+    const id=(_fq11Qs(qs,'id')||'').replace(/^eq\./,'');if(!id)return null;
+    const r=body&&'status_cadastro' in body
+      ?await _fqRpc('franqueado_loja_status',{p_loja:id,p_status:body.status_cadastro,p_motivo:body.motivo_reprovacao||null})
+      :await _fqRpc('franqueado_loja_editar',{p_loja:id,p_dados:body});
+    if(!r.ok){showNotif('Não Foi Possível Salvar A Loja',r.error,'var(--red)');return null;}
+    return[r.data];
+  }
+  // login da loja ligado/desligado junto com o status: o banco já fez em franqueado_loja_status
+  if(table==='usuarios_painel'&&/loja_id=eq\./.test(qs)&&body&&Object.keys(body).length===1&&'ativo' in body)return[];
+  return undefined;
+}
+function _fq12Rpc(fn,args){
+  if(fn==='saldos_lojas_adm')return _fq12Get('franqueado_cad_saldos').then(a=>Array.isArray(a)?a:[]);
+  if(fn==='bloqueios_plataforma_ativos')return _fq12Get('franqueado_cad_bloqueios_plataforma').then(a=>Array.isArray(a)?a:[]);
+  // bloqueados: no Editar Loja de Cadastros vêm do banco (com nome); no mapa continuam pela foto do mapa
+  if(fn==='listar_bloqueios_loja'&&['fq-cadastros','fq-lojas','fq-entregadores'].includes(_navAtivo))return _fq12Get('franqueado_loja_bloqueios_listar',{p_loja:args?.p_loja_id}).then(a=>Array.isArray(a)?a:[]);
+  if(fn==='salvar_bloqueios_loja')return _fqRpc('franqueado_loja_bloqueios',{p_loja:args?.p_loja_id,p_ids:args?.p_entregador_ids||[]})
+    .then(r=>{if(!r.ok){showNotif('Bloqueados Não Salvos',r.error,'var(--red)');return[];}return r.data;});
+  return undefined;
+}
+
 function _fq11Qs(qs,k){const m=String(qs||'').match(new RegExp('[?&]'+k+'=([^&]+)'));return m?decodeURIComponent(m[1]):null;}
 async function _fq11PostPedido(body){
   const r=await _fqRpc('franqueado_pedido_criar',{p_dados:body});
@@ -5825,7 +5885,7 @@ function goTab(id){
   clearInterval(_chatPollInterval);
   document.querySelectorAll('.tab-btn').forEach(el=>el.classList.remove('active'));
   const tb=document.getElementById('tab-'+id);if(tb)tb.classList.add('active');
-  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':()=>_fqRender('pedidos'),'fq-lojas':()=>_fqRender('lojas'),'fq-entregadores':()=>_fqRender('entregadores'),'fq-mapa':renderMapaPage,'fq-cadastros':()=>_fqRender('lojas'),'fq-saque-rapido':renderSaqueRapidoPage,...Object.fromEntries(NAV_ITEMS_ADM.filter(i=>!_FQ_LIGADAS.includes(i.id)).map(i=>['fq-'+i.id,()=>_fqPagina(i.id)])),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':()=>_fqRender('metricas'),'fq-auditoria':()=>_fqRender('auditoria')};
+  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':()=>_fqRender('pedidos'),'fq-lojas':()=>renderCadastrosPage('estabelecimentos'),'fq-entregadores':()=>renderCadastrosPage('entregadores'),'fq-mapa':renderMapaPage,'fq-cadastros':()=>renderCadastrosPage(),'fq-saque-rapido':renderSaqueRapidoPage,...Object.fromEntries(NAV_ITEMS_ADM.filter(i=>!_FQ_LIGADAS.includes(i.id)).map(i=>['fq-'+i.id,()=>_fqPagina(i.id)])),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':()=>_fqRender('metricas'),'fq-auditoria':()=>_fqRender('auditoria')};
   if(pages[id])pages[id]();
   _mdIniciar();_mdWallet();setTimeout(_mdBotaoPainel,0);
 }
@@ -7970,7 +8030,7 @@ function _estabelecimentosSetFiltro(filtro){_estabelecimentosFiltro=filtro;_rend
 // anteriores à migration add_lojas_status_cadastro.sql ainda não aplicada.
 async function _renderEstabelecimentosTab(el){
   const data=await db('lojas','GET',null,'?order=created_at.desc');
-  if(currentPerfil==='adm'){await _estabCarregarSaldos();_estabIniciarTimerSaldos();}
+  if(currentPerfil==='adm'||currentPerfil==='franqueado'){await _estabCarregarSaldos();_estabIniciarTimerSaldos();}
   _estabelecimentosDataCache=data;
   const _cTotal=data.length;
   const _cAprov=data.filter(l=>(l.status_cadastro||'aprovado')==='aprovado').length;
@@ -7989,7 +8049,7 @@ async function _renderEstabelecimentosTab(el){
     ${btnFiltro('pendentes',_icone('hourglass',14,'btn-ico')+'Pendentes',_cPend)}
     ${btnFiltro('reprovadas',_icone('circle-x',14,'btn-ico')+'Reprovadas',_cReprov)}`;
   const _buscaEsc=(_estabelecimentosBusca||'').replace(/"/g,'&quot;');
-  el.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${filtroBtns}<input type="text" id="estab-busca" placeholder="Buscar Loja..." value="${_buscaEsc}" oninput="_estabelecimentosSetBusca(this.value)" style="padding:7px 12px;border-radius:8px;font-size:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:Inter,sans-serif;min-width:180px;outline:none"/></div><div style="display:flex;gap:8px"><button class="btn-sm" style="background:var(--surface2);border:1px solid var(--border);color:var(--text)" onclick="_abrirModalImportarLojas()">${_icone('upload',16,'btn-ico')}Importar Rede De Lojas</button><button class="btn-sm" style="background:var(--surface2);border:1px solid var(--border);color:var(--text)" onclick="_recalcularEnderecosDadosPendentes()">${_icone('refresh-cw',16,'btn-ico')}Recalcular Endereços Em Massa</button><button class="btn-sm btn-primary-sm" onclick="abrirModal('modal-loja')">${_icone('plus',16,'btn-ico')}Nova Loja</button></div></div><div class="card"><div style="overflow-x:auto"><table><thead><tr><th>Nome</th><th>Telefone</th><th>Endereço</th><th>E-mail Acesso</th>${currentPerfil==='adm'?'<th>Saldo Atual</th>':''}<th>Status</th><th>Cadastro</th><th>Faturas</th><th>Ações</th></tr></thead><tbody id="tbody-estabelecimentos"></tbody></table></div></div>`;
+  el.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${filtroBtns}<input type="text" id="estab-busca" placeholder="Buscar Loja..." value="${_buscaEsc}" oninput="_estabelecimentosSetBusca(this.value)" style="padding:7px 12px;border-radius:8px;font-size:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:Inter,sans-serif;min-width:180px;outline:none"/></div><div style="display:flex;gap:8px"><button class="btn-sm" style="background:var(--surface2);border:1px solid var(--border);color:var(--text)" onclick="_abrirModalImportarLojas()">${_icone('upload',16,'btn-ico')}Importar Rede De Lojas</button><button class="btn-sm" style="background:var(--surface2);border:1px solid var(--border);color:var(--text)" onclick="_recalcularEnderecosDadosPendentes()">${_icone('refresh-cw',16,'btn-ico')}Recalcular Endereços Em Massa</button><button class="btn-sm btn-primary-sm" onclick="abrirModal('modal-loja')">${_icone('plus',16,'btn-ico')}Nova Loja</button></div></div><div class="card"><div style="overflow-x:auto"><table><thead><tr><th>Nome</th><th>Telefone</th><th>Endereço</th><th>E-mail Acesso</th>${(currentPerfil==='adm'||currentPerfil==='franqueado')?'<th>Saldo Atual</th>':''}<th>Status</th><th>Cadastro</th><th>Faturas</th><th>Ações</th></tr></thead><tbody id="tbody-estabelecimentos"></tbody></table></div></div>`;
   _renderTbodyEstabelecimentos();
 }
 // Só refiltra/re-renderiza o <tbody> (não o toolbar/input inteiro) — chamado
@@ -8349,11 +8409,11 @@ function _renderTbodyEstabelecimentos(){
   if(termo)filtered=filtered.filter(l=>(l.nome||'').toLowerCase().includes(termo));
   const tbody=document.getElementById('tbody-estabelecimentos');if(!tbody)return;
   const cadBadge=(s)=>({aprovado:'em_rota',em_analise:'aceito',reprovado:'recebido',pendente:'fila'}[s]||'em_rota');
-  tbody.innerHTML=filtered.length===0?`<tr><td colspan="${currentPerfil==='adm'?9:8}" style="text-align:center;padding:32px;color:var(--text3)">Nenhuma Loja</td></tr>`:filtered.map(l=>{
+  tbody.innerHTML=filtered.length===0?`<tr><td colspan="${(currentPerfil==='adm'||currentPerfil==='franqueado')?9:8}" style="text-align:center;padding:32px;color:var(--text3)">Nenhuma Loja</td></tr>`:filtered.map(l=>{
     const fatLabel=l.tipo_cobranca==='credito'?'💳 Crédito':'📄 Faturamento';
     const statusCad=l.status_cadastro||'aprovado';
     const pendenteBadge=_lojaDadosPendentes(l)?' <span title="Telefone Ainda É Placeholder De Importação — Edite A Loja Pra Completar" style="background:#f59e0b22;color:#f59e0b;border:1px solid #f59e0b55;border-radius:20px;font-size:10px;font-weight:700;padding:1px 7px;margin-left:6px;white-space:nowrap">⚠️ Dados Pendentes</span>':'';
-    return`<tr><td style="font-weight:600;color:var(--text)">🏪 ${_escHtml(l.nome)}${pendenteBadge}${_tpBadge(l)}</td><td>${_escHtml(l.telefone||'—')}</td><td>${_escHtml(l.endereco||'—')}</td><td style="font-size:12px;color:var(--text3)">${_escHtml(l.email||'—')}</td>${currentPerfil==='adm'?`<td style="white-space:nowrap">${_estabSaldoHtml(l)}</td>`:''}<td><span class="p-badge b-${l.ativo?'em_rota':'fila'}">${l.ativo?'Ativa':'Inativa'}</span></td><td><span onclick="_abrirDropdownCadastroLoja(event,'${l.id}')" class="p-badge b-${cadBadge(statusCad)}" style="cursor:pointer;user-select:none">${statusCad} ▾</span></td><td style="font-size:12px;color:var(--text2)">${fatLabel}</td><td style="white-space:nowrap"><button onclick="abrirFinanceiroLoja('${l.id}')" title="Financeiro Da Loja" aria-label="Financeiro Da Loja" style="background:none;border:1px solid var(--border);border-radius:6px;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:14px;margin-right:4px">${_icone('receipt',16)}</button><button onclick="abrirEditarLoja('${l.id}')" style="background:none;border:1px solid var(--border);border-radius:6px;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:14px;">${_icone('pencil',16)}</button>${_btnInativarLoja(l)}</td></tr>`;
+    return`<tr><td style="font-weight:600;color:var(--text)">🏪 ${_escHtml(l.nome)}${pendenteBadge}${_tpBadge(l)}</td><td>${_escHtml(l.telefone||'—')}</td><td>${_escHtml(l.endereco||'—')}</td><td style="font-size:12px;color:var(--text3)">${_escHtml(l.email||'—')}</td>${(currentPerfil==='adm'||currentPerfil==='franqueado')?`<td style="white-space:nowrap">${_estabSaldoHtml(l)}</td>`:''}<td><span class="p-badge b-${l.ativo?'em_rota':'fila'}">${l.ativo?'Ativa':'Inativa'}</span></td><td><span onclick="_abrirDropdownCadastroLoja(event,'${l.id}')" class="p-badge b-${cadBadge(statusCad)}" style="cursor:pointer;user-select:none">${statusCad} ▾</span></td><td style="font-size:12px;color:var(--text2)">${fatLabel}</td><td style="white-space:nowrap"><button onclick="abrirFinanceiroLoja('${l.id}')" title="Financeiro Da Loja" aria-label="Financeiro Da Loja" style="background:none;border:1px solid var(--border);border-radius:6px;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:14px;margin-right:4px">${_icone('receipt',16)}</button><button onclick="abrirEditarLoja('${l.id}')" style="background:none;border:1px solid var(--border);border-radius:6px;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:14px;">${_icone('pencil',16)}</button>${_btnInativarLoja(l)}</td></tr>`;
   }).join('');
 }
 // Saldo atual na lista (ADM, 2026-11-02): uma única chamada agregada
@@ -8367,7 +8427,7 @@ async function _estabCarregarSaldos(){
 function _estabIniciarTimerSaldos(){
   clearInterval(_estabSaldosTimer);
   _estabSaldosTimer=setInterval(async()=>{
-    if(currentPerfil!=='adm'||!document.getElementById('tbody-estabelecimentos')){clearInterval(_estabSaldosTimer);_estabSaldosTimer=null;return;}
+    if((currentPerfil!=='adm'&&currentPerfil!=='franqueado')||!document.getElementById('tbody-estabelecimentos')){clearInterval(_estabSaldosTimer);_estabSaldosTimer=null;return;}
     await _estabCarregarSaldos();_renderTbodyEstabelecimentos();
   },180000);
 }
