@@ -2660,7 +2660,7 @@ function _fqRecarregar(){if(_navAtivo==='fq-mapa')atualizarTudo();else if(_navAt
 async function _fqMudarStatus(id,status,numero){
   let motivo=null;
   if(status==='cancelado'){motivo=prompt(`Motivo Do Cancelamento Do Pedido #${numero}:`);if(motivo===null)return;}
-  else if(!confirm({em_rota:`Marcar O Pedido #${numero} Como Em Rota?`,finalizado:`Finalizar O Pedido #${numero}?`,pronto:`Voltar O Pedido #${numero} Para Pronto? O Entregador Sai Do Pedido.`}[status]||`Mudar O Pedido #${numero} Para ${STATUS_LABEL[status]||status}?`))return;
+  // franqueado 19 — os outros status mudam direto, sem a janela OK/Cancelar
   const r=await _fqRpc('franqueado_pedido_status',{p_pedido:id,p_status:status,p_motivo:motivo});
   if(!r.ok){showNotif('Não Foi Possível',r.error,'var(--red)');return;}
   if(r.data&&r.data.ok===false){showNotif('Pedido Não Mudou',`#${numero}: ${r.data.motivo||'o banco manteve o pedido.'}`,'var(--yellow)');_fqRecarregar();return;}
