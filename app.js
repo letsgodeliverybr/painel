@@ -3043,11 +3043,9 @@ async function _fq17Topo(){
   const b=document.getElementById('btn-novo-pedido');if(b)b.style.display='flex';
   const el=document.getElementById('topbar-saldo'),val=document.getElementById('saldo-valor');if(!el||!val)return;
   el.style.display='flex';el.style.cursor='pointer';_lojaCreditoAtiva=false;
-  const r=await _fqRpc('franqueado_wallet',{p_resumo:true});
-  const tot=r.ok?(parseFloat(r.data?.total)||0):0;
-  val.textContent=(tot<0?'-':'')+Math.abs(tot).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  val.textContent='0,00';   // franqueado 21: igual ao ADM — o franqueado não tem saldo próprio
   _mdWallet(null,true);   // mesmo visual do Wallet do ADM
-  el.title='Saldo das lojas de crédito da sua cidade';
+  el.title='Recarga das lojas da cidade';
 }
 async function _fq17Wallet(){
   let m=document.getElementById('modal-fq-wallet');
@@ -3076,10 +3074,53 @@ async function _fq17Wallet(){
 function _fq17Instalar(){
   const g=window,fq=()=>currentPerfil==='franqueado';
   const emb=(n,d)=>{const o=g[n];if(typeof o!=='function')return;g[n]=function(...a){return fq()?d.apply(this,a):o.apply(this,a);};g[n]._fqOrig=o._fqOrig||o;};
-  emb('_abrirModalRecargaPix',()=>_fq17Wallet());   // o clique no Wallet abre o Wallet da franquia (sem recarga)
+  // franqueado 21: o clique no Wallet abre a página de recarga do ADM (ver _fq21Instalar)
   emb('_carregarSaldoTopbar',()=>_fq17Topo());
 }
 _fq17Instalar();
+// franqueado 21 — Wallet do franqueado: topo R$ 0,00 e a página de recarga do ADM com as lojas da cidade; Gerar Pix bloqueado (sem QR da franquia)
+// ============================ PONTO ÚNICO: QR/PIX DA FRANQUIA ============================
+// Enquanto _FQ21_PIX_FRANQUIA for null, o Gerar Pix do franqueado fica bloqueado com o aviso abaixo e NENHUM Pix é gerado
+// (a chave e o WhatsApp da matriz nunca são usados para o franqueado). Quando o QR da franquia existir:
+//   1) preencher _FQ21_PIX_FRANQUIA (ex.: {chave:'...', nome:'...', cidade:'...', whatsapp:'55...'}, de preferência vindo do banco por franquia);
+//   2) trocar o corpo de _fq21GerarPix(pacote, loja) pela tela do QR com o payload da franquia (loja = loja escolhida na lista da cidade).
+const _FQ21_PIX_FRANQUIA=null;
+const _FQ21_AVISO_SEM_QR='QR da franquia ainda não configurado';
+function _fq21PixPronto(){return !!_FQ21_PIX_FRANQUIA;}
+function _fq21GerarPix(pacote,loja){
+  if(!_fq21PixPronto()){showNotif('🔒 Gerar Pix Bloqueado',_FQ21_AVISO_SEM_QR+'. Nenhum Pix foi gerado.','var(--yellow)');return;}
+  if(!loja){showNotif('Escolha A Loja','Selecione a loja da recarga.','var(--yellow)');return;}
+  showNotif('🔒 Gerar Pix Bloqueado','QR da franquia ainda não implementado.','var(--yellow)');   // AQUI ENTRA O QR DO FRANQUEADO
+}
+// =========================================================================================
+let _fq21Lojas=[],_fq21Loja='';
+async function _fq21CarregarLojas(){
+  const a=await _fq12Get('franqueado_cad_lojas');
+  _fq21Lojas=(Array.isArray(a)?a:[]).filter(l=>l.ativo&&l.tipo_cobranca==='credito').sort((x,y)=>String(x.nome).localeCompare(String(y.nome)));
+  if(!_fq21Lojas.some(l=>l.id===_fq21Loja))_fq21Loja='';
+}
+function _fq21Escolher(id){_fq21Loja=id||'';_rcgRenderPacotes();}
+function _fq21Ajustar(){
+  const m=document.getElementById('modal-recarga-pix');if(!m)return;
+  const ops=_fq21Lojas.map(l=>`<option value="${_escHtml(l.id)}"${l.id===_fq21Loja?' selected':''}>${_escHtml(l.nome)}</option>`).join('');
+  const topo=`<div class="rcg-aviso neutro" id="fq21-sem-qr">${_icone('lock',18)}<div><b>${_FQ21_AVISO_SEM_QR}.</b> O Gerar Pix fica bloqueado até o QR da franquia ser cadastrado.</div></div>
+    <div style="margin:0 0 12px"><label for="fq21-loja" style="display:block;font-size:12px;font-weight:700;color:var(--text2);margin-bottom:4px">Loja Da Recarga</label>
+    <select id="fq21-loja" onchange="_fq21Escolher(this.value)" style="width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);color:var(--text);font-size:13px"><option value="">${_fq21Lojas.length?'Escolha a loja da cidade…':'Nenhuma loja de crédito na cidade'}</option>${ops}</select></div>`;
+  let h=m.innerHTML;
+  if(!h.includes('id="fq21-sem-qr"'))h=h.replace('<div class="rcg-body">','<div class="rcg-body">'+topo);
+  h=h.replace(/<button class="rcg-btn" id="rcg-gerar"[^>]*>[\s\S]*?<\/button>/,`<button class="rcg-btn" id="rcg-gerar" disabled aria-disabled="true" title="${_FQ21_AVISO_SEM_QR}" style="opacity:.55;cursor:not-allowed">${_icone('lock',18)}Gerar Pix (bloqueado)</button>`);
+  m.innerHTML=h;
+}
+function _fq21Instalar(){
+  const g=window,fq=()=>currentPerfil==='franqueado';
+  const emb=(n,d)=>{const o=g[n];if(typeof o!=='function')return;g[n]=function(...a){return fq()?d.call(this,o,...a):o.apply(this,a);};g[n]._fqOrig=o._fqOrig||o;};
+  emb('_abrirModalRecargaPix',async function(o,...a){await _fq21CarregarLojas();return o.apply(this,a);});
+  emb('_rcgRenderPacotes',function(o,...a){const r=o.apply(this,a);_fq21Ajustar();return r;});
+  // nunca a tela do QR da matriz para o franqueado: passa pelo ponto único
+  emb('_selecionarPacotePix',function(o,i){return _fq21GerarPix(_rcg?.pacotes?.[i]||null,_fq21Lojas.find(l=>l.id===_fq21Loja)||null);});
+  emb('_copiarCodigoPix',function(){showNotif('🔒 Gerar Pix Bloqueado',_FQ21_AVISO_SEM_QR+'.','var(--yellow)');});
+}
+_fq21Instalar();
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
 // pedido de loja de crédito sem saldo (tg_pedido_painel_checar_saldo, HINT
@@ -4819,7 +4860,7 @@ function _rcgEstilos(){
 // mesma tela, texto de convite) ou 'equipe' (adm/suporte: sem saldo de loja,
 // todos os pacotes, mesma janela de bônus).
 async function _abrirModalRecargaPix(){
-  const equipe=['adm','admin','suporte'].includes(currentPerfil);
+  const equipe=['adm','admin','suporte','franqueado'].includes(currentPerfil);   // franqueado 21: mesma página da equipe
   if(!equipe&&(currentPerfil!=='loja'||!currentUser?.loja_id))return;
   _rcgEstilos();
   let modal=document.getElementById('modal-recarga-pix');
