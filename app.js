@@ -2660,9 +2660,10 @@ function _fqRecarregar(){if(_navAtivo==='fq-mapa')atualizarTudo();else if(_navAt
 async function _fqMudarStatus(id,status,numero){
   let motivo=null;
   if(status==='cancelado'){motivo=prompt(`Motivo Do Cancelamento Do Pedido #${numero}:`);if(motivo===null)return;}
-  else if(!confirm({em_rota:`Marcar O Pedido #${numero} Como Em Rota?`,finalizado:`Finalizar O Pedido #${numero}?`,pronto:`Voltar O Pedido #${numero} Para Pronto? O Entregador Sai Do Pedido.`}[status]))return;
+  else if(!confirm({em_rota:`Marcar O Pedido #${numero} Como Em Rota?`,finalizado:`Finalizar O Pedido #${numero}?`,pronto:`Voltar O Pedido #${numero} Para Pronto? O Entregador Sai Do Pedido.`}[status]||`Mudar O Pedido #${numero} Para ${STATUS_LABEL[status]||status}?`))return;
   const r=await _fqRpc('franqueado_pedido_status',{p_pedido:id,p_status:status,p_motivo:motivo});
   if(!r.ok){showNotif('Não Foi Possível',r.error,'var(--red)');return;}
+  if(r.data&&r.data.ok===false){showNotif('Pedido Não Mudou',`#${numero}: ${r.data.motivo||'o banco manteve o pedido.'}`,'var(--yellow)');_fqRecarregar();return;}
   showNotif('✅ Pedido Atualizado',`#${numero}`,'var(--green)');_fqRecarregar();
 }
 async function _fqAlocarAbrir(id,numero){
@@ -2823,11 +2824,13 @@ async function _fqAlocarAdm(pedidoId,motoboyId,motoboyNome,el,confirmado){
   showNotif('✅ Motoboy Alocado!',`${motoboyNome} foi designado`);
   document.getElementById('modal-alocar-motoboy')?.classList.remove('open');await _fqAtualizarTudo();
 }
-const _FQ_STATUS_ACOES=['em_rota','finalizado','pronto','cancelado'];
+// franqueado 15 — todos os status do ADM (a regra é do banco: franqueado_pedido_status)
+const _FQ_STATUS_ACOES=['agendado','recebido','pronto','aceito','chegou_no_local','em_rota','chegou_destino','retornando','finalizado','cancelado'];
 async function _fqStatusAdm(pedidoId,novoStatus){
   try{fecharDropdownStatus();}catch(_){}
-  const p=allPedidos.find(x=>x.id===pedidoId)||{};
-  if(!_FQ_STATUS_ACOES.includes(novoStatus)){showNotif('🚧 Ainda Não Liberado','Pela franquia o status muda só para Em Rota, Finalizado, Pronto (antes da coleta) ou Cancelado.','var(--yellow)');return;}
+  const p=allPedidos.find(x=>x.id===pedidoId)||(typeof _tabelaPedidosDia!=='undefined'?_tabelaPedidosDia.find(x=>x.id===pedidoId):null)||{};
+  if(!_FQ_STATUS_ACOES.includes(novoStatus))return;
+  if((p.status_detalhado||p.status)===novoStatus)return;
   if(novoStatus==='cancelado'&&p.origem==='ifood'&&p.ifood_order_id)return _abrirCancelamentoIfood(pedidoId);
   return _fqMudarStatus(pedidoId,novoStatus,String(p.numero_loja||p.numero||'').replace(/[^\w-]/g,''));
 }
@@ -2860,6 +2863,8 @@ function _fqInstalarClone(){
   embrulhar('alocarMotoboy',(...a)=>_fqAlocarAdm(...a));
   embrulhar('alterarStatusPedido',(id,st)=>_fqStatusAdm(id,st));
   embrulhar('marcarPedidoPronto',id=>_fqStatusAdm(id,'pronto'));
+  embrulhar('alterarStatusPedidoTabela',(id,st)=>_fqStatusAdm(id,st));
+  embrulhar('alterarStatusPedidoRelatorio',(id,st)=>_fqStatusAdm(id,st));
   embrulhar('_getFaixasPagamento',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_pagamento_id?_fqFaixasTabela(l.tabela_pagamento_id):_faixasPagamento;});
   embrulhar('_getFaixasCobranca',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_cobranca_id?_fqFaixasTabela(l.tabela_cobranca_id):_faixasCobranca;});
   embrulhar('_carregarOfertasAguardando',async()=>{});
