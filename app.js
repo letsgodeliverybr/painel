@@ -2656,7 +2656,7 @@ function _fqAcoes(p){
   if(['pendente','pronto','aceito','agendado','recebido'].includes(p.status)&&!['ifood','open_delivery'].includes(p.origem))out.push(b('Cancelar',`_fqMudarStatus('${id}','cancelado','${n}')`,'#ef4444'));
   return out.join('');
 }
-function _fqRecarregar(){if(_navAtivo==='fq-mapa')atualizarTudo();else if(_navAtivo==='fq-pedidos')_fqPedidos();else if(['fq-cadastros','fq-lojas','fq-entregadores'].includes(_navAtivo))renderCadastrosPage();}
+function _fqRecarregar(){if(_navAtivo==='fq-mapa')atualizarTudo();else if(_navAtivo==='fq-pedidos')_buscarPedidosAdmin();else if(['fq-cadastros','fq-lojas','fq-entregadores'].includes(_navAtivo))renderCadastrosPage();}
 async function _fqMudarStatus(id,status,numero){
   let motivo=null;
   if(status==='cancelado'){motivo=prompt(`Motivo Do Cancelamento Do Pedido #${numero}:`);if(motivo===null)return;}
@@ -2806,6 +2806,7 @@ async function _fqDbGet(table,qs){
 }
 function _fqRpcLocal(fn,args){
   const _v18=_fq18Rpc(fn,args);if(_v18!==undefined)return _v18;   // franqueado 18
+  if(fn==='redes_listar'&&_navAtivo==='fq-pedidos')return _fq12Get('franqueado_pedidos_dados',{p_tipo:'redes'}).then(a=>Array.isArray(a)?a:[]);   // franqueado 16
   const _v12=_fq12Rpc(fn,args);if(_v12!==undefined)return _v12;
   const d=_fqSnap||{};
   if(fn==='listar_bloqueios_loja')return(d.bloqueios||[]).filter(b=>b.loja_id===args?.p_loja_id);
@@ -2829,7 +2830,7 @@ async function _fqAlocarAdm(pedidoId,motoboyId,motoboyNome,el,confirmado){
 const _FQ_STATUS_ACOES=['agendado','recebido','pronto','aceito','chegou_no_local','em_rota','chegou_destino','retornando','finalizado','cancelado'];
 async function _fqStatusAdm(pedidoId,novoStatus){
   try{fecharDropdownStatus();}catch(_){}
-  const p=allPedidos.find(x=>x.id===pedidoId)||(typeof _tabelaPedidosDia!=='undefined'?_tabelaPedidosDia.find(x=>x.id===pedidoId):null)||{};
+  const p=allPedidos.find(x=>x.id===pedidoId)||(typeof _tabelaPedidosDia!=='undefined'?_tabelaPedidosDia.find(x=>x.id===pedidoId):null)||(Array.isArray(_fpPedidos)?_fpPedidos.find(x=>x.id===pedidoId):null)||{};
   if(!_FQ_STATUS_ACOES.includes(novoStatus))return;
   if((p.status_detalhado||p.status)===novoStatus)return;
   if(novoStatus==='cancelado'&&p.origem==='ifood'&&p.ifood_order_id)return _abrirCancelamentoIfood(pedidoId);
@@ -2893,6 +2894,7 @@ async function _fq12Db(table,method,body,filters){
       if(/tipo_cobranca=eq\.credito/.test(qs))a=a.filter(l=>l.tipo_cobranca==='credito');
       return a;
     }
+    if(table==='entregadores'&&qs==='?select=id,nome&order=nome.asc'&&_navAtivo==='fq-pedidos'){const a=await _fq12Get('franqueado_pedidos_dados',{p_tipo:'entregadores'});return Array.isArray(a)?a:[];}   // franqueado 16
     // entregadores: só a lista de Cadastros e os bloqueados do Editar Loja (o resto continua pela foto do mapa)
     if(table==='entregadores'&&(/^\?select=\*/.test(qs)||qs==='?select=id,nome,telefone,status&order=nome.asc')){const a=await _fq12Get('franqueado_cad_entregadores');return Array.isArray(a)?a:[];}
     if(table==='clientes_app'){const a=await _fq12Get('franqueado_cad_clientes');return Array.isArray(a)?a:[];}
@@ -2991,6 +2993,26 @@ function _fq11Instalar(){
   }
 }
 _fq11Instalar();
+// franqueado 16 — tela Pedidos do ADM para o franqueado: dados por franqueado_pedidos_dados (só a cidade; Contas A Pagar da Matriz = vazio)
+function _fq16Adm(){return currentPerfil==='adm'||currentPerfil==='franqueado';}
+function _fq16Filtro(table,qs){
+  const m=re=>{const x=String(qs||'').match(re);return x?decodeURIComponent(x[1]):null;};
+  const lojas=()=>{const e=m(/[?&]loja_id=eq\.([^&]+)/);if(e)return[e];const i=m(/[?&]loja_id=in\.\(([^)]*)\)/);return i!=null?i.split(',').filter(Boolean):undefined;};
+  if(table==='pedidos')return{de:m(/created_at[.=]gte\.([^,&)]+)/),ate:m(/created_at[.=]lte\.([^,&)]+)/),por_finalizacao:/[?&]or=\(/.test(String(qs||'')),lojas:lojas()};
+  if(table==='creditos_lojas')return{de:m(/[?&]created_at=gte\.([^&]+)/),ate:m(/[?&]created_at=lte\.([^&]+)/),lojas:lojas()};
+  if(table==='creditos_entregadores')return{entregador:m(/[?&]entregador_id=eq\.([^&]+)/),de:m(/[?&]data=gte\.([^&]+)/),ate:m(/[?&]data=lte\.([^&]+)/)};
+  return{};
+}
+function _fq16Instalar(){
+  const g=window,fq=()=>currentPerfil==='franqueado';
+  const orig=g._dbTodasLinhas;if(typeof orig!=='function')return;
+  g._dbTodasLinhas=async function(table,filtro,...r){
+    if(!fq()||!['pedidos','creditos_lojas','contas_pagar','creditos_entregadores'].includes(table))return orig.call(this,table,filtro,...r);
+    const a=await _fq12Get('franqueado_pedidos_dados',{p_tipo:table,p_filtro:_fq16Filtro(table,filtro)});
+    return Array.isArray(a)?a:[];
+  };g._dbTodasLinhas._fqOrig=orig._fqOrig||orig;
+}
+_fq16Instalar();
 // franqueado 18 — Editar Loja do franqueado: Tempo De Preparo, Horários E Pedido Mínimo e Entregador Bloqueado pelas funções do banco (só a cidade)
 let _fq18EditarLoja=0;
 function _fq18Rpc(fn,args){
@@ -5916,7 +5938,7 @@ function goTab(id){
   clearInterval(_chatPollInterval);
   document.querySelectorAll('.tab-btn').forEach(el=>el.classList.remove('active'));
   const tb=document.getElementById('tab-'+id);if(tb)tb.classList.add('active');
-  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':()=>_fqRender('pedidos'),'fq-lojas':()=>renderCadastrosPage('estabelecimentos'),'fq-entregadores':()=>renderCadastrosPage('entregadores'),'fq-mapa':renderMapaPage,'fq-cadastros':()=>renderCadastrosPage(),'fq-saque-rapido':renderSaqueRapidoPage,...Object.fromEntries(NAV_ITEMS_ADM.filter(i=>!_FQ_LIGADAS.includes(i.id)).map(i=>['fq-'+i.id,()=>_fqPagina(i.id)])),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':()=>_fqRender('metricas'),'fq-auditoria':()=>_fqRender('auditoria')};
+  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':renderPedidosPage,'fq-lojas':()=>renderCadastrosPage('estabelecimentos'),'fq-entregadores':()=>renderCadastrosPage('entregadores'),'fq-mapa':renderMapaPage,'fq-cadastros':()=>renderCadastrosPage(),'fq-saque-rapido':renderSaqueRapidoPage,...Object.fromEntries(NAV_ITEMS_ADM.filter(i=>!_FQ_LIGADAS.includes(i.id)).map(i=>['fq-'+i.id,()=>_fqPagina(i.id)])),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':()=>_fqRender('metricas'),'fq-auditoria':()=>_fqRender('auditoria')};
   if(pages[id])pages[id]();
   _mdIniciar();_mdWallet();setTimeout(_mdBotaoPainel,0);
 }
@@ -10055,7 +10077,7 @@ async function renderPedidosPage(){
       <div class="stat-card"><div class="stat-label">Rota</div><div class="stat-value" id="fp-card-p-trajeto" style="font-size:22px;color:var(--text)">—</div></div>
       <div class="stat-card"><div class="stat-label">Pedido Finalizado: Pronto → Chegada No Cliente</div><div class="stat-value" id="fp-card-p-dest" style="font-size:22px;color:var(--text)">—</div></div>
     </div>
-    ${currentPerfil==='adm'?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:14px">
+    ${_fq16Adm()?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:14px">
       <div class="stat-card"><div class="stat-label">Faturamento</div><div class="stat-value" id="fp-card-fat" style="font-size:22px;color:var(--accent)">—</div></div>
       <div class="stat-card"><div class="stat-label">Despesas</div><div class="stat-value" id="fp-card-desp" style="font-size:22px;color:var(--red)">—</div></div>
       <div class="stat-card"><div class="stat-label">Contas A Pagar</div><div class="stat-value" id="fp-card-contas-pagar" style="font-size:22px;color:var(--red)">—</div></div>
@@ -10067,7 +10089,7 @@ async function renderPedidosPage(){
     </div>`:''}
     <div class="card" style="margin-bottom:14px"><div class="card-header"><span class="card-title">⏱️ SLA De Entrega (Aceito → Chegada No Cliente)</span></div><div style="padding:16px 20px" id="fp-sla-bars"><div style="color:var(--text3);text-align:center;padding:20px">Carregando...</div></div></div>
     <div class="card" style="margin-bottom:14px"><div class="card-header"><span class="card-title">📏 Distribuição De Distância (KM)</span></div><div style="padding:16px 20px" id="fp-km-bars"><div style="color:var(--text3);text-align:center;padding:20px">Carregando...</div></div></div>
-    <div class="card"><div style="overflow-x:auto"><table><thead><tr><th style="width:1%;min-width:56px;white-space:nowrap;text-align:center;padding-left:6px;padding-right:6px">Origem</th><th>Pedido</th><th>Loja</th><th>Endereço</th>${currentPerfil!=='suporte'?'<th>Valor</th>':''}<th>Entregador</th><th>KM</th>${currentPerfil==='adm'?'<th>Pago</th>':''}${currentPerfil!=='suporte'?'<th>Cobrado</th>':''}${currentPerfil==='adm'?'<th>Lucro</th>':''}<th>Logística</th><th>Status</th><th>Cobrança</th><th>Horário</th><th>Ver Linha Do Tempo</th></tr></thead><tbody id="tbody-pedidos"><tr><td colspan="${currentPerfil==='adm'?15:currentPerfil==='suporte'?11:13}" style="text-align:center;padding:32px;color:var(--text3)">Carregando...</td></tr></tbody></table></div></div>
+    <div class="card"><div style="overflow-x:auto"><table><thead><tr><th style="width:1%;min-width:56px;white-space:nowrap;text-align:center;padding-left:6px;padding-right:6px">Origem</th><th>Pedido</th><th>Loja</th><th>Endereço</th>${currentPerfil!=='suporte'?'<th>Valor</th>':''}<th>Entregador</th><th>KM</th>${_fq16Adm()?'<th>Pago</th>':''}${currentPerfil!=='suporte'?'<th>Cobrado</th>':''}${_fq16Adm()?'<th>Lucro</th>':''}<th>Logística</th><th>Status</th><th>Cobrança</th><th>Horário</th><th>Ver Linha Do Tempo</th></tr></thead><tbody id="tbody-pedidos"><tr><td colspan="${_fq16Adm()?15:currentPerfil==='suporte'?11:13}" style="text-align:center;padding:32px;color:var(--text3)">Carregando...</td></tr></tbody></table></div></div>
   </div>`;
   _supTravarDia();
   [_fpEntregadores,_fpLojas,_fpRedes]=await Promise.all([db('entregadores','GET',null,'?select=id,nome&order=nome.asc'),db('lojas','GET',null,`?select=id,nome,tipo_cobranca,rede_credito_id&order=nome.asc${_lojaFiltroId()}`),currentPerfil!=='loja'?dbRpc('redes_listar'):Promise.resolve([])]);
@@ -10082,7 +10104,7 @@ async function renderPedidosPage(){
 }
 async function _buscarPedidosAdmin(){
   const tbody=document.getElementById('tbody-pedidos');if(!tbody)return;
-  tbody.innerHTML=`<tr><td colspan="${currentPerfil==='adm'?15:currentPerfil==='suporte'?11:13}" style="text-align:center;padding:32px;color:var(--text3)">Buscando...</td></tr>`;
+  tbody.innerHTML=`<tr><td colspan="${_fq16Adm()?15:currentPerfil==='suporte'?11:13}" style="text-align:center;padding:32px;color:var(--text3)">Buscando...</td></tr>`;
   const _supHoje=currentPerfil==='suporte'?_dataHojeBrasilia():null; // suporte: sempre hoje
   const dataIni=_supHoje||document.getElementById('fp-data-ini')?.value;
   const dataFim=_supHoje||document.getElementById('fp-data-fim')?.value;
@@ -10136,7 +10158,7 @@ async function _buscarPedidosAdmin(){
   // de verdade, então não filtra por loja/número (não se aplicam) e não entra
   // em nenhum card de resumo acima (Total, Finalizados, KM, Faturamento...),
   // só aparece como linha visual no fim da tabela.
-  const _mostrarCreditosEntregador=currentPerfil==='adm'&&!lojaId&&!redeId&&!numBusca;
+  const _mostrarCreditosEntregador=_fq16Adm()&&!lojaId&&!redeId&&!numBusca;
   let qsCreditosEnt='?select=entregador_id,tipo,valor,observacoes,data&tipo=in.(credito,debito)&order=data.desc';
   if(entId)qsCreditosEnt+=`&entregador_id=eq.${entId}`;
   if(dataIni)qsCreditosEnt+=`&data=gte.${dataIni}`;
@@ -10281,12 +10303,12 @@ async function _buscarPedidosAdmin(){
       _kmBars.innerHTML=_faixasKm.map(f=>{const pct=(f.n/_totalKm*100).toFixed(1);return`<div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px"><span style="color:var(--text2)">${f.label}</span><span style="font-weight:700">${f.n} (${pct}%)</span></div><div style="background:var(--surface2);border-radius:4px;height:8px;overflow:hidden"><div style="background:#1A56DB;height:100%;width:${pct}%;border-radius:4px"></div></div></div>`;}).join('');
     }
   }
-  const _showFin=currentPerfil==='adm';
+  const _showFin=_fq16Adm();
   const _isSup=currentPerfil==='suporte';
-  const _fpCols=currentPerfil==='adm'?15:currentPerfil==='suporte'?11:13;
+  const _fpCols=_fq16Adm()?15:currentPerfil==='suporte'?11:13;
   _fpPedidos=arr;
   const _segundaIni=_inicioSemanaAtualBrasilia();
-  const _pedidosRows=arr.map(p=>{const sk=getStatusKey(p);const ent=_fpEntregadores.find(e=>e.id===(p.motoboy_id||p.entregador_id));const loja=_fpLojas.find(l=>l.id===p.loja_id);const km=p.distancia_km>0?parseFloat(p.distancia_km).toFixed(1)+'km':'—';const cobradoNum=(parseFloat(p.taxa_entrega)||0)+(parseFloat(p.gorjeta)||0);const pagoNum=parseFloat(p.taxa_motoboy)||0;const cobrado=cobradoNum>0?'R$ '+cobradoNum.toFixed(2):'—';const pago=pagoNum>0?'R$ '+pagoNum.toFixed(2):'—';const lucroLiq=cobradoNum-pagoNum;const lucroStr=cobradoNum>0?`<span style="font-weight:700;color:${lucroLiq>=0?'#22c55e':'#ef4444'}">R$ ${lucroLiq.toFixed(2)}</span>`:'—';const cobranca=loja?.tipo_cobranca==='credito'?'💳 Crédito':loja?.tipo_cobranca==='faturamento'?'📄 Faturamento':'—';return`<tr><td style="width:56px;text-align:center;vertical-align:middle;padding-left:6px;padding-right:6px">${_htmlOrigemPedido(p)}</td><td style="font-weight:700;color:var(--text)">#${p.numero||p.id?.substring(0,6)}</td><td style="font-size:12px;color:var(--text2)">${_escHtml(loja?loja.nome:'—')}</td><td>${_escHtml(p.endereco||'—')}</td>${_isSup?'':`<td style="font-weight:700;color:var(--green)">R$ ${(p.valor||0).toFixed(2)}</td>`}<td style="font-size:12px;color:var(--text2)">${ent?ent.nome:'—'}</td><td style="font-size:12px;color:var(--text2)">${km}</td>${_showFin?`<td style="font-size:12px;color:var(--text2)">${pago}</td>`:''}${_isSup?'':`<td style="font-size:12px;color:var(--text2)">${cobrado}</td>`}${_showFin?`<td style="font-size:12px;text-align:right">${lucroStr}</td>`:''}<td style="font-size:12px;text-align:center">${_iconsLogistica(p)}</td><td>${(currentPerfil==='adm'||currentPerfil==='admin')?(_normDataLocal(p.created_at)>=_segundaIni?`<span class="p-badge b-${sk}" onclick="event.stopPropagation();abrirDropdownStatusRelatorio(event,'${p.id}')" style="cursor:pointer;user-select:none" title="Clique Para Alterar O Status">${getStatusLabel(p)} <span style="font-size:8px">▾</span></span>`:`<span class="p-badge b-${sk}" style="opacity:.85;cursor:not-allowed" title="Não É Possível Alterar Pedidos De Semanas Anteriores">${getStatusLabel(p)}</span>`):`<span class="p-badge b-${sk}">${getStatusLabel(p)}</span>`}</td><td style="font-size:12px;color:var(--text2)">${cobranca}</td><td style="font-size:12px;color:var(--text3)">${formatarDataHora(p.created_at)}</td><td style="text-align:center"><button onclick="event.stopPropagation();_verLinhaTempoPedido('${p.id}')" style="background:none;border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;color:var(--text2);font-family:Inter,sans-serif;white-space:nowrap">${_icone('history',16,'btn-ico')}Ver</button></td></tr>`;}).join('');
+  const _pedidosRows=arr.map(p=>{const sk=getStatusKey(p);const ent=_fpEntregadores.find(e=>e.id===(p.motoboy_id||p.entregador_id));const loja=_fpLojas.find(l=>l.id===p.loja_id);const km=p.distancia_km>0?parseFloat(p.distancia_km).toFixed(1)+'km':'—';const cobradoNum=(parseFloat(p.taxa_entrega)||0)+(parseFloat(p.gorjeta)||0);const pagoNum=parseFloat(p.taxa_motoboy)||0;const cobrado=cobradoNum>0?'R$ '+cobradoNum.toFixed(2):'—';const pago=pagoNum>0?'R$ '+pagoNum.toFixed(2):'—';const lucroLiq=cobradoNum-pagoNum;const lucroStr=cobradoNum>0?`<span style="font-weight:700;color:${lucroLiq>=0?'#22c55e':'#ef4444'}">R$ ${lucroLiq.toFixed(2)}</span>`:'—';const cobranca=loja?.tipo_cobranca==='credito'?'💳 Crédito':loja?.tipo_cobranca==='faturamento'?'📄 Faturamento':'—';return`<tr><td style="width:56px;text-align:center;vertical-align:middle;padding-left:6px;padding-right:6px">${_htmlOrigemPedido(p)}</td><td style="font-weight:700;color:var(--text)">#${p.numero||p.id?.substring(0,6)}</td><td style="font-size:12px;color:var(--text2)">${_escHtml(loja?loja.nome:'—')}</td><td>${_escHtml(p.endereco||'—')}</td>${_isSup?'':`<td style="font-weight:700;color:var(--green)">R$ ${(p.valor||0).toFixed(2)}</td>`}<td style="font-size:12px;color:var(--text2)">${ent?ent.nome:'—'}</td><td style="font-size:12px;color:var(--text2)">${km}</td>${_showFin?`<td style="font-size:12px;color:var(--text2)">${pago}</td>`:''}${_isSup?'':`<td style="font-size:12px;color:var(--text2)">${cobrado}</td>`}${_showFin?`<td style="font-size:12px;text-align:right">${lucroStr}</td>`:''}<td style="font-size:12px;text-align:center">${_iconsLogistica(p)}</td><td>${(_fq16Adm()||currentPerfil==='admin')?(_normDataLocal(p.created_at)>=_segundaIni?`<span class="p-badge b-${sk}" onclick="event.stopPropagation();abrirDropdownStatusRelatorio(event,'${p.id}')" style="cursor:pointer;user-select:none" title="Clique Para Alterar O Status">${getStatusLabel(p)} <span style="font-size:8px">▾</span></span>`:`<span class="p-badge b-${sk}" style="opacity:.85;cursor:not-allowed" title="Não É Possível Alterar Pedidos De Semanas Anteriores">${getStatusLabel(p)}</span>`):`<span class="p-badge b-${sk}">${getStatusLabel(p)}</span>`}</td><td style="font-size:12px;color:var(--text2)">${cobranca}</td><td style="font-size:12px;color:var(--text3)">${formatarDataHora(p.created_at)}</td><td style="text-align:center"><button onclick="event.stopPropagation();_verLinhaTempoPedido('${p.id}')" style="background:none;border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;color:var(--text2);font-family:Inter,sans-serif;white-space:nowrap">${_icone('history',16,'btn-ico')}Ver</button></td></tr>`;}).join('');
   // Linhas extras de crédito/débito manual de entregador — só quando adm e
   // sem filtro de loja/número (não fazem sentido pra esses filtros). Usa o
   // mesmo formato de 15 colunas do adm (com Origem); não participam de nenhum card de
