@@ -2805,6 +2805,7 @@ async function _fqDbGet(table,qs){
   return[];   // o resto das tabelas: o franqueado não lê direto (trava do 03)
 }
 function _fqRpcLocal(fn,args){
+  const _v18=_fq18Rpc(fn,args);if(_v18!==undefined)return _v18;   // franqueado 18
   const _v12=_fq12Rpc(fn,args);if(_v12!==undefined)return _v12;
   const d=_fqSnap||{};
   if(fn==='listar_bloqueios_loja')return(d.bloqueios||[]).filter(b=>b.loja_id===args?.p_loja_id);
@@ -2990,6 +2991,31 @@ function _fq11Instalar(){
   }
 }
 _fq11Instalar();
+// franqueado 18 — Editar Loja do franqueado: Tempo De Preparo, Horários E Pedido Mínimo e Entregador Bloqueado pelas funções do banco (só a cidade)
+let _fq18EditarLoja=0;
+function _fq18Rpc(fn,args){
+  if(fn==='loja_tempo_preparo_ver')return _fqRpc('franqueado_loja_tempo_preparo_ver',{p_loja:args?.p_loja}).then(r=>{if(!r.ok){showNotif('Não Foi Possível Carregar',r.error,'var(--red)');return[];}return r.data;});
+  if(fn==='loja_tempo_preparo_salvar')return _fqRpc('franqueado_loja_tempo_preparo_salvar',{p_loja:args?.p_loja,p_min:args?.p_min}).then(r=>r.ok?r.data:{ok:false,msg:r.error});
+  // bloqueados: dentro do Editar Loja sempre pelo banco (com nome), de qualquer tela; no Alocar do mapa continuam pela foto do mapa
+  if(fn==='listar_bloqueios_loja'&&_fq18EditarLoja>0)return _fq12Get('franqueado_loja_bloqueios_listar',{p_loja:args?.p_loja_id}).then(a=>Array.isArray(a)?a:[]);
+  return undefined;
+}
+function _fq18Instalar(){
+  const g=window,fq=()=>currentPerfil==='franqueado';
+  const emb=(n,d)=>{const o=g[n];if(typeof o!=='function')return;g[n]=function(...a){return fq()?d.call(this,o,...a):o.apply(this,a);};g[n]._fqOrig=o._fqOrig||o;};   // mantém o original: embrulhos do 10/12 leem _fqOrig na hora
+  emb('_horCarregar',async(o,lojaId)=>{
+    const r=await _fqRpc('franqueado_loja_horarios_ver',{p_loja:lojaId});
+    if(!r.ok){showNotif('Não Foi Possível Carregar',r.error,'var(--red)');return{horarios:[],minimo:0,ok:false};}
+    return{horarios:Array.isArray(r.data?.horarios)?r.data.horarios:[],minimo:parseFloat(r.data?.pedido_minimo||0),ok:true};
+  });
+  emb('_dbRpcDetalhe',async(o,fn,args)=>{
+    if(fn!=='salvar_horarios_loja')return o(fn,args);
+    const r=await _fqRpc('franqueado_loja_horarios_salvar',{p_loja:args?.p_loja,p_horarios:args?.p_horarios||[],p_pedido_minimo:args?.p_pedido_minimo});
+    return r.ok?{ok:true,data:r.data}:{ok:false,erro:r.error,hint:r.hint||null};
+  });
+  emb('abrirEditarLoja',async function(o,...a){_fq18EditarLoja++;try{return await o.apply(this,a);}finally{_fq18EditarLoja--;}});
+}
+_fq18Instalar();
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
 // pedido de loja de crédito sem saldo (tg_pedido_painel_checar_saldo, HINT
