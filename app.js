@@ -7177,7 +7177,7 @@ const _clienteEndereco=p.endereco_entrega||p.endereco||'';
 const _clienteTel=p.telefone||'';
 pedidoMarkers[p.id]=L.marker([p.latitude,p.longitude],{icon}).addTo(map).bindPopup(`<div style="font-family:Inter,sans-serif;min-width:180px;max-width:240px"><b style="font-size:13px">#${num}</b>${_lojaPopupNome?` <span style="font-size:11px;color:#6b7280">· ${_lojaPopupNome}</span>`:''}
 ${_clienteNome?`<div style="font-size:13px;font-weight:700;color:#111827;margin-top:6px">👤 ${_escHtml(_clienteNome)}</div>`:''}${_clienteEndereco?`<div style="font-size:11px;color:#374151;margin-top:2px">📍 ${_escHtml(_clienteEndereco)}</div>`:''}${p.telefone_0800?`<div style="font-size:11px;margin-top:2px">📞 ${_tel0800Html(p,'color:#1A56DB;font-weight:600;text-decoration:none')}</div>`:_clienteTel?`<div style="font-size:11px;margin-top:2px">📞 <a href="https://wa.me/55${_clienteTel.replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-weight:600;text-decoration:none">${_escHtml(_clienteTel)}</a></div>`:''}
-<div style="margin-top:6px;padding-top:6px;border-top:1px solid #e5e7eb">${_motoboyPopup?`<div style="font-size:12px;font-weight:700;color:#111827">🛵 ${_escHtml(_motoboyPopup.nome||'—')}</div>${_motoboyPopup.telefone&&(currentPerfil==='adm'||currentPerfil==='suporte')?`<div style="font-size:11px;margin-top:2px">📞 <a href="https://wa.me/55${_motoboyPopup.telefone.replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-weight:600;text-decoration:none">${_motoboyPopup.telefone}</a></div>`:''}`:`<div style="font-size:11px;color:#f59e0b;font-weight:700">⏳ Aguardando Aceite</div>`}</div>${_amBlocoPopup(p)}`);
+<div style="margin-top:6px;padding-top:6px;border-top:1px solid #e5e7eb">${_motoboyPopup?`<div style="font-size:12px;font-weight:700;color:#111827">🛵 ${_escHtml(_motoboyPopup.nome||'—')}</div>${_batCardHtml(_motoboyPopup)}${_motoboyPopup.telefone&&(currentPerfil==='adm'||currentPerfil==='suporte')?`<div style="font-size:11px;margin-top:2px">📞 <a href="https://wa.me/55${_motoboyPopup.telefone.replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-weight:600;text-decoration:none">${_motoboyPopup.telefone}</a></div>`:''}`:`<div style="font-size:11px;color:#f59e0b;font-weight:700">⏳ Aguardando Aceite</div>`}</div>${_amBlocoPopup(p)}`);
 const _endColetaNorm=(p.endereco_coleta||'').trim().toLowerCase();const _lojaColeta=allLojas.find(l=>l.id===p.loja_id);const _endLojaNorm=(_lojaColeta?.endereco||'').trim().toLowerCase();console.log('[COLETA] #'+num,{endereco_coleta:p.endereco_coleta,latitude_coleta:p.latitude_coleta,longitude_coleta:p.longitude_coleta,endColetaNorm:_endColetaNorm,endLojaNorm:_endLojaNorm,condicao:!!(_endColetaNorm&&_endColetaNorm!==_endLojaNorm)});if(_endColetaNorm&&_endColetaNorm!==_endLojaNorm){const _addColetaMarker=(lat,lng)=>{if(!map)return;console.log('[COLETA] adicionando pin preto #'+num,'em',lat,lng);const iconColeta=L.divIcon({html:`<div style="display:flex;flex-direction:column;align-items:center"><div style="background:#111827;color:white;font-size:11px;font-weight:800;padding:4px 7px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.7);white-space:nowrap;border:2px solid white">#${num}</div><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #111827"></div></div>`,iconSize:[50,30],iconAnchor:[25,30],className:''});coletaMarkers[p.id]=L.marker([lat,lng],{icon:iconColeta}).addTo(map).bindPopup(`<div style="font-family:Inter,sans-serif;min-width:160px"><b style="font-size:13px">#${num}</b> <span style="font-size:10px;background:#111827;color:white;padding:1px 5px;border-radius:3px;margin-left:4px">Coleta</span><br><span style="font-size:11px;color:#374151">${_escHtml(p.endereco_coleta)}</span></div>`);};if(p.latitude_coleta&&p.longitude_coleta){_addColetaMarker(p.latitude_coleta,p.longitude_coleta);}else{const _ck=p.id+'|'+_endColetaNorm,_mem=_geoColetaMem[_ck];if(_mem&&_mem.lat){_addColetaMarker(_mem.lat,_mem.lng);}else if(_mem===undefined){_geoColetaMem[_ck]='buscando';const _mapSnap=map;geocodificarEndereco(p.endereco_coleta).then(geo=>{_geoColetaMem[_ck]=geo?{lat:geo.lat,lng:geo.lng}:false;if(!geo){console.warn('[COLETA] sem resultado geocoding para:',p.endereco_coleta);return;}dbPatch('pedidos',{latitude_coleta:geo.lat,longitude_coleta:geo.lng},`?id=eq.${p.id}&latitude_coleta=is.null`);if(map===_mapSnap)_addColetaMarker(geo.lat,geo.lng);}).catch(e=>{_geoColetaMem[_ck]=false;console.error('[COLETA] geocodificação falhou:',e);});}}}
 });
   if(_pedidoPopupAbertoId&&pedidoMarkers[_pedidoPopupAbertoId])_amAbrirSemPan(pedidoMarkers[_pedidoPopupAbertoId]);
@@ -7226,6 +7226,42 @@ function _amMotivo(e,c){
 // 2026-12-06 (pacote mapa_alocar_card_capacete): no balão do pedido, "Alocar entregador" é texto clicável (sem fundo
 // de botão). Escolhido o capacete, o card de confirmação abre ancorado NELE (_amCardAbrir), não no balão do pedido;
 // o balão fica só com a instrução e o Cancelar. Regra, confirmação de offline e log: os de alocarMotoboy(), sem mudança.
+// bateria pedida ao celular (pacote bateria_aviso_silencioso)
+// Estado por entregador (sobrevive à reconstrução do mapa a cada 5 s): aguardando | ok | sem | aviso.
+let _batPed={};
+async function _batRpc(fn,args){
+  if(fn!=='painel_bateria_pedir'&&fn!=='painel_bateria_resposta')return{ok:false,error:'Função inválida.'};
+  try{const r=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,{method:'POST',headers:{'apikey':SB_KEY,'Authorization':await _authHeader(),'Content-Type':'application/json'},body:JSON.stringify(args||{})});
+    const t=await r.text();let d=null;try{d=t?JSON.parse(t):null;}catch{}
+    return r.ok?{ok:true,data:d}:{ok:false,error:d?.message||`Erro ${r.status}`};}catch(e){return{ok:false,error:'Erro De Conexão.'};}
+}
+function _batCardHtml(e){
+  if(!_batVer()||!e||!e.id)return'';
+  const s=_batPed[e.id];const atual=_batEntHtml(e,true);let linha='';
+  if(s?.estado==='aguardando'){const seg=Math.max(0,20-Math.floor((Date.now()-s.inicio)/1000));linha=`<span style="color:#2563EB;font-weight:600">⏳ Perguntando ao celular… ${seg}s</span>`;}
+  else if(s?.estado==='ok')linha=`<span style="color:#059669;font-weight:700">📲 Celular respondeu: ${s.nivel}%</span>`;
+  else if(s?.estado==='sem')linha=`<span style="color:#6b7280;font-weight:700">Sem resposta</span>`;
+  else if(s?.estado==='aviso')linha=`<span style="color:#b45309;font-weight:600">${_escHtml(s.msg||'')}</span>`;
+  const botao=s?.estado==='aguardando'?'':`<a href="#" onclick="event.preventDefault();_batPedir('${e.id}')" style="color:#1A56DB;font-weight:700;text-decoration:none">📲 Pedir bateria</a>`;
+  return`<div id="bat-card-${e.id}" style="font-size:11px;margin-top:3px;display:flex;flex-direction:column;gap:2px">${atual?`<div>${atual}</div>`:''}${linha?`<div>${linha}</div>`:''}${botao?`<div>${botao}</div>`:''}</div>`;
+}
+function _batRedesenhar(id){const el=document.getElementById('bat-card-'+id);if(el)el.outerHTML=_batCardHtml((allMotoboys||[]).find(m=>m.id===id)||{id});}
+const _BAT_MOTIVO={app_antigo:'App antigo: o pedido de bateria precisa da versão 146 do app.',sem_token:'O celular não está recebendo avisos (o entregador precisa entrar de novo no app).',nao_configurado:'Aviso de bateria não configurado.'};
+async function _batPedir(id){
+  if(_batPed[id]?.estado==='aguardando')return;
+  const inicio=Date.now();_batPed[id]={estado:'aguardando',inicio};_batRedesenhar(id);
+  const r=await _batRpc('painel_bateria_pedir',{p_entregador:id});
+  if(!r.ok||!r.data?.ok){_batPed[id]={estado:'aviso',msg:r.ok?(_BAT_MOTIVO[r.data?.motivo]||'Não foi possível pedir a bateria.'):r.error};_batRedesenhar(id);return;}
+  const pid=r.data.id;
+  const passo=async()=>{
+    const s=_batPed[id];if(!s||s.estado!=='aguardando'||s.inicio!==inicio)return;
+    const q=await _batRpc('painel_bateria_resposta',{p_id:pid});
+    if(q.ok&&q.data?.respondido){_batPed[id]={estado:'ok',nivel:q.data.nivel};const m=(allMotoboys||[]).find(x=>x.id===id);if(m){m.bateria=q.data.nivel;m.bateria_em=q.data.respondido_em;}_batRedesenhar(id);return;}
+    if(Date.now()-inicio>=20000){_batPed[id]={estado:'sem'};_batRedesenhar(id);return;}
+    _batRedesenhar(id);setTimeout(passo,2000);
+  };
+  setTimeout(passo,2000);
+}
 function _amBlocoPopup(p){
   const cancelar=`<button onclick="_amSair()" style="width:100%;margin-top:6px;background:#fff;color:#374151;border:1px solid #d1d5db;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif">Cancelar</button>`;
   const caixa=h=>`<div class="am-bloco" style="margin-top:8px;padding-top:8px;border-top:1px solid #e5e7eb">${h}</div>`;
