@@ -3137,6 +3137,14 @@ function _fq21Instalar(){
   emb('_copiarCodigoPix',function(){showNotif('🔒 Gerar Pix Bloqueado',_FQ21_AVISO_SEM_QR+'.','var(--yellow)');});
 }
 _fq21Instalar();
+// franqueado 22 — centro do mapa do Novo Pedido do franqueado: a cidade da franquia
+function _fq22Centro(){
+  const cid=String(_fqFranquia?.cidade||_fqSnap?.franquia?.cidade||'').toLowerCase();if(_FQ_CENTRO_CIDADE[cid])return _FQ_CENTRO_CIDADE[cid];
+  const c=_fqSnap?.centro;if(c&&c.lat!=null&&c.lng!=null)return[+c.lat,+c.lng];
+  const pts=(Array.isArray(allLojas)?allLojas:[]).filter(l=>l.latitude&&l.longitude);
+  if(pts.length)return[pts.reduce((a,l)=>a+ +l.latitude,0)/pts.length,pts.reduce((a,l)=>a+ +l.longitude,0)/pts.length];
+  return _FQ_CENTRO_CIDADE['são josé dos campos'];
+}
 
 // POST de pedido que devolve o motivo da recusa (etapa 2c): o banco recusa
 // pedido de loja de crédito sem saldo (tg_pedido_painel_checar_saldo, HINT
@@ -3539,7 +3547,7 @@ async function abrirModal(id){
       // abertura). _npMap?.remove() limpa a instância antiga direito
       // antes de criar a nova, no container novo.
       _npMap?.remove();
-      _npMap=L.map('np-map',{zoomControl:true}).setView([-21.1775,-47.8103],13);
+      _npMap=L.map('np-map',{zoomControl:true}).setView(currentPerfil==='franqueado'?_fq22Centro():[-21.1775,-47.8103],13);   // franqueado 22: na cidade da franquia
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(_npMap);
       // Para perfil loja: seta lat/lng no hidden np-loja-id para calcularTaxaAuto funcionar
       if(!isAdm&&currentUser?.loja_id){
