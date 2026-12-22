@@ -401,6 +401,31 @@ let _pdCidadesEnt={}; // {cidade: {valor, ativado_em}}
 let _pdCidadesAplicaveis={}; // {cidade: [loja_id,...]}
 let _pdCidadesAplicaveisEnt={}; // {cidade: [motoboy_id,...]}
 let _pdCidTimers={}; // keyed by `${tipo}_${cidade}`
+// pd_ate_2027_01_01 (pacote pd_ate_2027_01_01)
+// Fim do PD = configuracoes.preco_dinamico_desliga_em (ex.: 2027-01-01T23:59:00-03:00) quando essa data
+// vem depois da ativação; sem a chave, ou ativado depois dela, são os 120 min de sempre (igual ao banco,
+// pd_ativo_fim). A data tem fuso explícito: lida com new Date, não com _tsUtc.
+let _pdDesligaMs=null;
+async function _pdCarregarDesliga(){
+  try{
+    const r=await db('configuracoes','GET',null,'?chave=eq.preco_dinamico_desliga_em');
+    const v=Array.isArray(r)&&r[0]?.valor?String(r[0].valor):'';
+    const ms=v?new Date(v).getTime():NaN;
+    _pdDesligaMs=Number.isFinite(ms)?ms:null;
+  }catch(e){console.error('[PD] erro ao ler preco_dinamico_desliga_em',e);}
+  return _pdDesligaMs;
+}
+function _pdFimMs(ativadoMs){return(_pdDesligaMs&&_pdDesligaMs>ativadoMs)?_pdDesligaMs:ativadoMs+120*60*1000;}
+function _pdDataFim(ms){return new Date(ms).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).replace(',',' às');}
+function _pdTextoDuracao(){
+  return(_pdDesligaMs&&_pdDesligaMs>Date.now())
+    ?`Após salvar com valor &gt; 0, o preço dinâmico fica ligado até ${_pdDataFim(_pdDesligaMs)} (horário de Brasília) e desliga sozinho nessa hora.`
+    :'Após salvar com valor &gt; 0, o preço dinâmico é desativado automaticamente em 120 minutos.';
+}
+function _pdFmtRestante(ms,fimMs){
+  const d=Math.floor(ms/86400000),h=Math.floor((ms%86400000)/3600000),m=Math.floor((ms%3600000)/60000),s=Math.floor((ms%60000)/1000);
+  return `${d>0?d+'d ':''}${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')} restantes · até ${_pdDataFim(fimMs)}`;
+}
 function _cidadeSufixo(c){return{'Ribeirão Preto':'RP','São José dos Campos':'SJC','Campinas':'CAMPI'}[c]||'';}
 
 // ── BRASÍLIA TIMEZONE HELPERS ──
@@ -9460,6 +9485,7 @@ async function _salvarPdExcluidas(){
 }
 
 async function _inicializarPrecoDinamico(){
+  await _pdCarregarDesliga();
   const [rv1,rv2,rts1,rts2,rpdc,rpdce,raplic,raplicE]=await Promise.all([
     db('configuracoes','GET',null,`?chave=eq.${_pdChave('cliente')}`),
     db('configuracoes','GET',null,`?chave=eq.${_pdChave('entregador')}`),
@@ -9473,7 +9499,7 @@ async function _inicializarPrecoDinamico(){
   [['cliente',rv1,rts1],['entregador',rv2,rts2]].forEach(([tipo,rv,rts])=>{
     const valor=parseFloat(rv[0]?.valor||0);
     const tsStr=rts[0]?.valor;
-    const expiry=tsStr?_tsUtc(tsStr)+120*60*1000:0;
+    const expiry=tsStr?_pdFimMs(_tsUtc(tsStr)):0;
     const nowMs=Date.now();
     const ativo=valor>0&&expiry>nowMs;
     const minRestantes=ativo?Math.round((expiry-nowMs)/60000):0;
@@ -9516,7 +9542,7 @@ function _renderPrecoDinamicoTab(el,tipo){
       <div style="padding:20px">
         <p style="color:var(--text2);font-size:13px;margin-bottom:16px">
           ${tipo==='cliente'?'Valor Fixo Extra Somado À Taxa Cobrada Da Loja Em Todos Os Pedidos.':'Valor Fixo Extra Somado Ao Pagamento Do Entregador Em Todos Os Pedidos.'}
-          <br><span style="font-size:12px;color:var(--text3)">Após salvar com valor &gt; 0, o preço dinâmico é desativado automaticamente em 120 minutos.</span>
+          <br><span id="preco-din-dur-${tipo}" style="font-size:12px;color:var(--text3)">${_pdTextoDuracao()}</span>
         </p>
         <div class="fi" style="margin-bottom:8px">
           <label>Valor extra (R$)</label>
@@ -9539,19 +9565,22 @@ function _renderPrecoDinamicoTab(el,tipo){
   const _lsVal=localStorage.getItem(_lsKey);
   if(_lsVal){
     const _lsDate=new Date(_tsUtc(_lsVal));
-    const _restante=_lsDate.getTime()+120*60*1000-Date.now();
+    const _restante=_pdFimMs(_lsDate.getTime())-Date.now();
     if(_restante>0){_iniciarBarraPrecoDin(tipo,_lsDate);}
     else{localStorage.removeItem(_lsKey);}
   }
   // Carrega valor atual e timestamp de ativação do banco
   Promise.all([
     db('configuracoes','GET',null,`?chave=eq.${_pdChave(tipo)}`),
-    db('configuracoes','GET',null,`?chave=eq.${_pdChaveTs(tipo)}`)
+    db('configuracoes','GET',null,`?chave=eq.${_pdChaveTs(tipo)}`),
+    _pdCarregarDesliga()
   ]).then(([dataValor,dataAtivado])=>{
+    const _durEl=document.getElementById(`preco-din-dur-${tipo}`);
+    if(_durEl)_durEl.innerHTML=_pdTextoDuracao();
     const input=document.getElementById(`preco-din-valor-${tipo}`);
     const valor=parseFloat(dataValor[0]?.valor||0);
     if(input&&valor>0)input.value=valor.toFixed(2); // só sobrescreve se há valor real
-    if(valor>0&&dataAtivado[0]?.valor&&_tsUtc(dataAtivado[0].valor)+120*60*1000>Date.now()){
+    if(valor>0&&dataAtivado[0]?.valor&&_pdFimMs(_tsUtc(dataAtivado[0].valor))>Date.now()){
       _precoDinValores[tipo]=valor;
       _precoDinTs[tipo]=dataAtivado[0].valor;
       localStorage.setItem(_lsKey,dataAtivado[0].valor);
@@ -9566,7 +9595,8 @@ function _renderPrecoDinamicoTab(el,tipo){
 
 function _iniciarBarraPrecoDin(tipo,ativadoEm){
   if(_precoDinTimers[tipo])clearInterval(_precoDinTimers[tipo]);
-  const DURACAO=120*60*1000;
+  const FIM=_pdFimMs(ativadoEm.getTime());
+  const DURACAO=Math.max(1,FIM-ativadoEm.getTime());
   const nowMs=Date.now();
   const difMs=nowMs-ativadoEm.getTime();
   console.log(`[PD timer global] tipo=${tipo} timestamp_salvo_utc=${ativadoEm.toISOString()} now_utc=${new Date(nowMs).toISOString()} diferenca_ms=${difMs} minutos_restantes=${Math.floor((ativadoEm.getTime()+DURACAO-nowMs)/60000)}`);
@@ -9574,7 +9604,7 @@ function _iniciarBarraPrecoDin(tipo,ativadoEm){
   const barra=document.getElementById(`preco-din-barra-${tipo}`);
   const timerEl=document.getElementById(`preco-din-timer-${tipo}`);
   const tick=()=>{
-    const restante=ativadoEm.getTime()+DURACAO-Date.now();
+    const restante=FIM-Date.now();
     if(restante<=0){
       clearInterval(_precoDinTimers[tipo]);
       delete _precoDinTimers[tipo];
@@ -9587,10 +9617,7 @@ function _iniciarBarraPrecoDin(tipo,ativadoEm){
     if(wrap)wrap.style.display='block';
     if(barra){barra.style.width=pct+'%';barra.style.background=cor;}
     if(timerEl){
-      const h=Math.floor(restante/3600000);
-      const m=Math.floor((restante%3600000)/60000);
-      const s=Math.floor((restante%60000)/1000);
-      timerEl.textContent=`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')} restantes`;
+      timerEl.textContent=_pdFmtRestante(restante,FIM);
       timerEl.style.color=cor;
     }
   };
@@ -9599,6 +9626,9 @@ function _iniciarBarraPrecoDin(tipo,ativadoEm){
 }
 
 async function _desativarPrecoDinamico(tipo){
+  const _tsAtual=_precoDinTs[tipo];
+  await _pdCarregarDesliga();
+  if(_tsAtual&&_pdFimMs(_tsUtc(_tsAtual))>Date.now()+1000){_iniciarBarraPrecoDin(tipo,new Date(_tsUtc(_tsAtual)));return;}
   _precoDinValores[tipo]=0;
   _precoDinTs[tipo]=null;
   localStorage.removeItem(`_pdAtivadoEm_${tipo}`);
@@ -9682,6 +9712,7 @@ async function _pdSelecionarCidade(cidade){
       db('configuracoes','GET',null,'?chave=eq.preco_dinamico_entregador_por_cidade'),
       db('configuracoes','GET',null,'?chave=eq.preco_dinamico_lojas_aplicaveis_cidade'),
       db('configuracoes','GET',null,'?chave=eq.preco_dinamico_entregadores_aplicaveis_cidade'),
+      _pdCarregarDesliga(),
     ]);
     console.log('[PD-cidade] lojas=',lojasCidade?.length,'entregadores=',entregadores?.length);
     console.log('[PD-cidade] lista entregadores completa:',entregadores?.map(e=>e.nome));
@@ -9744,7 +9775,7 @@ function _renderPdCidadeCard(el,tipo,cidade,entidades,cfg,aplicaveis){
       </div>
     </div>`;
   if(valor>0&&cfg.ativado_em){
-    const restante=_tsUtc(cfg.ativado_em)+120*60*1000-Date.now();
+    const restante=_pdFimMs(_tsUtc(cfg.ativado_em))-Date.now();
     if(restante>0)_iniciarBarraPdCidade(tipo,cidade,new Date(_tsUtc(cfg.ativado_em)));
   }
 }
@@ -9842,7 +9873,8 @@ function _iniciarBarraPdCidade(tipo,cidade,ativadoEm){
   const cidSafe=cidade.replace(/[^a-z0-9]/gi,'_');
   const tk=`${tipo}_${cidSafe}`;
   if(_pdCidTimers[tk])clearInterval(_pdCidTimers[tk]);
-  const DURACAO=120*60*1000;
+  const FIM=_pdFimMs(ativadoEm.getTime());
+  const DURACAO=Math.max(1,FIM-ativadoEm.getTime());
   const cidKey=`${tipo}_${cidSafe}`;
   const nowMs=Date.now();
   const difMs=nowMs-ativadoEm.getTime();
@@ -9851,7 +9883,7 @@ function _iniciarBarraPdCidade(tipo,cidade,ativadoEm){
   const barra=document.getElementById(`pd-cid-barra-${cidKey}`);
   const timerEl=document.getElementById(`pd-cid-timer-${cidKey}`);
   const tick=()=>{
-    const restante=ativadoEm.getTime()+DURACAO-Date.now();
+    const restante=FIM-Date.now();
     if(restante<=0){
       clearInterval(_pdCidTimers[tk]);delete _pdCidTimers[tk];
       if(wrap)wrap.style.display='none';
@@ -9863,10 +9895,7 @@ function _iniciarBarraPdCidade(tipo,cidade,ativadoEm){
     if(wrap)wrap.style.display='block';
     if(barra){barra.style.width=pct+'%';barra.style.background=cor;}
     if(timerEl){
-      const h=Math.floor(restante/3600000);
-      const m=Math.floor((restante%3600000)/60000);
-      const s=Math.floor((restante%60000)/1000);
-      timerEl.textContent=`${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')} restantes`;
+      timerEl.textContent=_pdFmtRestante(restante,FIM);
       timerEl.style.color=cor;
     }
   };
@@ -9876,6 +9905,9 @@ function _iniciarBarraPdCidade(tipo,cidade,ativadoEm){
 
 async function _desativarPdCidade(tipo,cidade){
   const mem=tipo==='cliente'?_pdCidades:_pdCidadesEnt;
+  const _tsCid=mem[cidade]?.ativado_em;
+  await _pdCarregarDesliga();
+  if(_tsCid&&_pdFimMs(_tsUtc(_tsCid))>Date.now()+1000){_iniciarBarraPdCidade(tipo,cidade,new Date(_tsUtc(_tsCid)));return;}
   if(mem[cidade]){mem[cidade].valor=0;mem[cidade].ativado_em=null;}
   const chave=tipo==='cliente'?'preco_dinamico_por_cidade':'preco_dinamico_entregador_por_cidade';
   const agora=new Date().toISOString();
