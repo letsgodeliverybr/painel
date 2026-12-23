@@ -3998,6 +3998,7 @@ function _posicionarDropdown(dd,anchorEl){
 }
 function abrirDropdownStatus(event,pedidoId){
   event.stopPropagation();
+  if(currentPerfil==='loja')return; // loja_so_pronto v3 (pacote loja_so_pronto): para a loja o status é rótulo fixo
   const wrapper=document.getElementById('badge-wrapper-'+pedidoId);if(!wrapper)return;
   const statusVisiveis=currentPerfil==='loja'?TODOS_STATUS.filter(s=>s.key!=='cancelado'):TODOS_STATUS;
   const itens=statusVisiveis.map(s=>`<button onclick="event.stopPropagation();alterarStatusPedido('${pedidoId}','${s.key}');_dropdownAberto&&_dropdownAberto.remove();_dropdownAberto=null" style="display:flex;align-items:center;gap:8px;width:100%;padding:9px 14px;background:none;border:none;cursor:pointer;font-family:Inter,sans-serif;font-size:13px;color:#DDD;text-align:left"><span style="width:10px;height:10px;border-radius:50%;background:${s.cor};flex-shrink:0;display:inline-block"></span>${s.label}</button>`).join('');
@@ -4007,6 +4008,7 @@ function abrirDropdownStatus(event,pedidoId){
 function fecharDropdownStatus(){if(_dropdownAberto){_dropdownAberto.remove();_dropdownAberto=null;}}
 function abrirDropdownStatusTabela(event,pedidoId){
   event.stopPropagation();
+  if(currentPerfil==='loja')return; // loja_so_pronto v3 (pacote loja_so_pronto)
   const anchor=event.currentTarget;
   const statusVisiveis=currentPerfil==='loja'?TODOS_STATUS.filter(s=>s.key!=='cancelado'):TODOS_STATUS;
   const itens=statusVisiveis.map(s=>`<button onclick="event.stopPropagation();alterarStatusPedidoTabela('${pedidoId}','${s.key}');_dropdownAberto&&_dropdownAberto.remove();_dropdownAberto=null" style="display:flex;align-items:center;gap:8px;width:100%;padding:9px 14px;background:none;border:none;cursor:pointer;font-family:Inter,sans-serif;font-size:13px;color:#DDD;text-align:left"><span style="width:10px;height:10px;border-radius:50%;background:${s.cor};flex-shrink:0;display:inline-block"></span>${s.label}</button>`).join('');
@@ -6565,7 +6567,7 @@ function _buildTabelaRows(filtered,from){
       ${currentPerfil!=='loja'&&currentPerfil!=='suporte'?TD(lucroMapaStr,'text-align:right'):''}
       ${TD(_iconsLogistica(p),'text-align:center;padding:9px 5px')}
       ${currentPerfil!=='suporte'?TD(`<span style="color:var(--text2)">${loja?.tipo_cobranca==='credito'?'💳 Crédito':loja?.tipo_cobranca==='faturamento'?'📄 Faturamento':'—'}</span>`):''}
-      ${TD(`<span id="tabela-badge-${p.id}" onclick="event.stopPropagation();abrirDropdownStatusTabela(event,'${p.id}')" style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:20px;font-size:10px;font-weight:700;cursor:pointer;user-select:none;background:${badgeCor}22;color:${badgeCor};border:1px solid ${badgeCor}55;max-width:130px;overflow:hidden;box-sizing:border-box"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">${sk==='agendado'&&p.agendado_para?'⏰ '+formatarAgendado(p.agendado_para):getStatusLabel(p)}</span><span style="font-size:8px;flex-shrink:0">▾</span></span>`)}
+      ${TD(`<span id="tabela-badge-${p.id}" ${currentPerfil==='loja'?'onclick="event.stopPropagation()" title="Status Atual"':`onclick="event.stopPropagation();abrirDropdownStatusTabela(event,'${p.id}')"`} style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:20px;font-size:10px;font-weight:700;cursor:${currentPerfil==='loja'?'default':'pointer'};user-select:none;background:${badgeCor}22;color:${badgeCor};border:1px solid ${badgeCor}55;max-width:130px;overflow:hidden;box-sizing:border-box"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">${sk==='agendado'&&p.agendado_para?'⏰ '+formatarAgendado(p.agendado_para):getStatusLabel(p)}</span>${currentPerfil==='loja'?'':'<span style="font-size:8px;flex-shrink:0">▾</span>'}</span>`)}
     </tr>`;
   }).join('');
 }
@@ -7088,7 +7090,7 @@ function renderPedidosLista(){
                 <button onclick="event.stopPropagation();abrirEditarPedido('${p.id}')" title="Editar" style="background:#2a2a2a;border:0.5px solid #3A3A3A;border-radius:6px;padding:5px 7px;cursor:pointer;display:inline-flex;align-items:center;flex-shrink:0"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#aaa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
                 <button onclick="event.stopPropagation();abrirAlocarMotoboy('${p.id}')" title="Alocar Entregador" style="background:#2a2a2a;border:0.5px solid #3A3A3A;border-radius:6px;padding:5px 7px;cursor:pointer;display:inline-flex;align-items:center;flex-shrink:0"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#aaa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg></button>
                 <span id="badge-wrapper-${p.id}" style="position:relative;flex-shrink:0">
-                  <span ${prontoAnim} onclick="event.stopPropagation();abrirDropdownStatus(event,'${p.id}')" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;user-select:none;background:${corStatus(sk)}22;color:${corStatus(sk)};border:1px solid ${corStatus(sk)}55;box-sizing:border-box;white-space:nowrap"><span style="white-space:nowrap">${sk==='agendado'&&p.agendado_para?'⏰ '+formatarAgendado(p.agendado_para):getStatusLabel(p)}</span><span style="font-size:10px;flex-shrink:0">▾</span></span>
+                  <span ${prontoAnim} ${currentPerfil==='loja'?'onclick="event.stopPropagation()" title="Status Atual"':`onclick="event.stopPropagation();abrirDropdownStatus(event,'${p.id}')"`} style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:20px;font-size:12px;font-weight:700;cursor:${currentPerfil==='loja'?'default':'pointer'};user-select:none;background:${corStatus(sk)}22;color:${corStatus(sk)};border:1px solid ${corStatus(sk)}55;box-sizing:border-box;white-space:nowrap"><span style="white-space:nowrap">${sk==='agendado'&&p.agendado_para?'⏰ '+formatarAgendado(p.agendado_para):getStatusLabel(p)}</span>${currentPerfil==='loja'?'':'<span style="font-size:10px;flex-shrink:0">▾</span>'}</span>
                 </span>
               </div>
             </div>
