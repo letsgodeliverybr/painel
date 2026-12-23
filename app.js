@@ -7800,7 +7800,8 @@ async function abrirAlocarMotoboy(pedidoId){
   _alocCtx={pedidoId,latColeta,lngColeta,idsBloq:_idsBloqLoja,contarAtivos:_contarAtivos};
   const listaMotoboys=_soDed&&motoboysNoRaio.length===0
     // loja_so_pronto v2 (pacote loja_so_pronto): chamada + botão para a tela Entrega Dedicada do menu da loja (sem emoji)
-    ?`<div style="text-align:center;padding:24px;color:var(--text3)"><div>Para alocar um entregador, solicite através da Entrega Dedicada</div><div style="margin-top:14px;font-size:13px;color:var(--text2)">Conheça nosso serviço de entrega dedicada</div><button class="btn-modal-primary" id="aloc-ir-entrega-dedicada" style="margin-top:10px" onclick="document.getElementById('modal-alocar-motoboy')?.classList.remove('open');navGoTab('vagas')">Abrir Entrega Dedicada</button></div>`
+    // loja_so_pronto v4 (pacote loja_so_pronto): a frase cabe em uma linha (fonte acompanha a largura)
+    ?`<div style="text-align:center;padding:24px 0;margin:0 -12px;color:var(--text3);container-type:inline-size"><div id="aloc-frase-dedicada" style="white-space:nowrap;font-size:12px;font-size:min(14px,3.15cqw)">Para alocar um entregador, solicite através da Entrega Dedicada</div><div style="margin-top:14px;font-size:13px;color:var(--text2)">Conheça nosso serviço de entrega dedicada</div><button class="btn-modal-primary" id="aloc-ir-entrega-dedicada" style="margin-top:10px" onclick="document.getElementById('modal-alocar-motoboy')?.classList.remove('open');navGoTab('vagas')">Abrir Entrega Dedicada</button></div>`
     :motoboys.length===0
     ?`<div style="text-align:center;padding:24px;color:var(--text3)"><div style="font-size:32px;margin-bottom:8px">🛵</div>Nenhum Motoboy Online</div>`
     :motoboysNoRaio.length===0
