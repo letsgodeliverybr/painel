@@ -5533,6 +5533,128 @@ async function _ifoodValidarCodigo(pedidoId,action,inputId){
   }
 }
 
+// loja_inicio_pedidos (pacote loja_inicio_pedidos): quadro de pedidos da loja e pedido aberto com chat do cliente
+const _PQ_COLUNAS=[
+  {id:'preparo',titulo:'Em Preparo',cor:'#f59e0b',st:['aguardando_pagamento','recebido','agendado']},
+  {id:'pronto',titulo:'Pronto',cor:'#e91e8c',st:['pronto','aceito','no_local','chegou_local','chegou_no_local']},
+  {id:'rota',titulo:'Em Rota',cor:'#1A56DB',st:['em_rota','chegou_destino','retornando']},
+  {id:'finalizados',titulo:'Finalizados',cor:'#10b981',st:['finalizado']}];
+let _pqTimer=null,_pqPedidos=[],_pqNaoLidas={},_pqChatTimer=null,_pqAbertoId=null;
+function _pqEstilos(){
+  if(document.getElementById('pq-estilos'))return;
+  const st=document.createElement('style');st.id='pq-estilos';
+  st.textContent=`.pq-quadro{display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:12px;margin-bottom:14px;overflow-x:auto}
+    @media (max-width:900px){.pq-quadro{grid-template-columns:repeat(4,78vw);scroll-snap-type:x mandatory}.pq-col{scroll-snap-align:start}}
+    .pq-col{background:var(--surface);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;max-height:360px;min-width:0}
+    .pq-col-h{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--text)}
+    .pq-col-n{font-size:12px;font-weight:800;color:#fff;border-radius:20px;padding:2px 9px}
+    .pq-lista{overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+    .pq-cartao{background:var(--surface2);border:1px solid var(--border);border-left:3px solid var(--pq-cor);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12px;color:var(--text2)}
+    .pq-cartao:hover{border-color:var(--pq-cor)}
+    .pq-cartao b{color:var(--text);font-size:13px}
+    .pq-msg{background:#1A56DB;color:#fff;border-radius:20px;font-size:10px;font-weight:800;padding:1px 7px;margin-left:6px}
+    .pq-vazio{font-size:12px;color:var(--text3);text-align:center;padding:14px 6px}`;
+  document.head.appendChild(st);
+}
+function _pqQuadroHtml(){
+  _pqEstilos();
+  return`<div class="pq-quadro" id="pq-quadro">${_PQ_COLUNAS.map(c=>`<div class="pq-col" style="--pq-cor:${c.cor}"><div class="pq-col-h"><span>${c.titulo}</span><span class="pq-col-n" id="pq-n-${c.id}" style="background:${c.cor}">0</span></div><div class="pq-lista" id="pq-l-${c.id}"><div class="pq-vazio">Carregando...</div></div></div>`).join('')}</div>`;
+}
+function _pqIniciar(){clearInterval(_pqTimer);_pqCarregar();_pqTimer=setInterval(()=>{if(!document.getElementById('pq-quadro')){clearInterval(_pqTimer);_pqTimer=null;return;}_pqCarregar();},20000);}
+async function _pqCarregar(){
+  if(!document.getElementById('pq-quadro'))return;
+  const hoje=_dataHojeBrasilia();
+  const d2=new Date(Date.now()-2*864e5).toISOString().slice(0,10);
+  const [r,nl]=await Promise.all([
+    db('pedidos','GET',null,`?select=id,numero,cliente,cliente_nome,status,status_detalhado,created_at,finalizado_em,valor,origem,loja_id&created_at=gte.${d2}T00:00:00&or=(status.not.in.(finalizado,cancelado),finalizado_em.gte.${hoje}T00:00:00)&order=created_at.asc${_lojaFiltro()}`),
+    _dbRpcDetalhe('loja_chat_cliente_nao_lidas',{})]);
+  _pqPedidos=Array.isArray(r)?r:[];_pqNaoLidas=nl.ok&&nl.data&&typeof nl.data==='object'?nl.data:{};
+  _pqRender();
+}
+function _pqRender(){
+  for(const c of _PQ_COLUNAS){
+    let ps=_pqPedidos.filter(p=>c.st.includes(getStatusKey(p)));
+    if(c.id==='finalizados')ps=ps.slice().sort((a,b)=>String(b.finalizado_em||'').localeCompare(String(a.finalizado_em||''))).slice(0,20);
+    const n=document.getElementById(`pq-n-${c.id}`),l=document.getElementById(`pq-l-${c.id}`);
+    if(n)n.textContent=ps.length;
+    if(!l)continue;
+    l.innerHTML=ps.length?ps.map(p=>{const msg=+(_pqNaoLidas[p.id]||0);const hora=String(c.id==='finalizados'?(p.finalizado_em||p.created_at):p.created_at||'').slice(11,16);
+      return`<div class="pq-cartao" style="--pq-cor:${c.cor}" onclick="_pqAbrir('${p.id}')"><div><b>#${_escHtml(p.numero||p.id.slice(0,6))}</b>${msg?`<span class="pq-msg" title="Mensagens do cliente">${msg}</span>`:''}<span style="float:right;color:var(--text3)">${hora}</span></div>
+        <div style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_escHtml(p.cliente_nome||p.cliente||'Cliente')}</div>
+        <div style="margin-top:2px;color:var(--text3)">${_escHtml(getStatusLabel(p))}</div></div>`;}).join(''):`<div class="pq-vazio">Nenhum Pedido</div>`;
+  }
+}
+async function _pqAbrir(pedidoId){
+  let modal=document.getElementById('modal-pq-pedido');
+  if(!modal){modal=document.createElement('div');modal.id='modal-pq-pedido';modal.className='modal-overlay';document.body.appendChild(modal);}
+  _pqAbertoId=pedidoId;
+  modal.innerHTML=`<div class="modal" style="max-width:860px;width:95%"><div class="modal-header"><span class="modal-title">${_icone('package',18)} <span id="pq-d-tit">Pedido</span></span><button class="modal-close" onclick="_pqFechar()">${_icone('x',16)}</button></div>
+    <div class="modal-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">
+      <div id="pq-d-detalhe" style="font-size:13px;color:var(--text2)">Carregando...</div>
+      <div style="display:flex;flex-direction:column;border:1px solid var(--border);border-radius:10px;overflow:hidden;min-height:340px">
+        <div style="padding:10px 12px;border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--text)">${_icone('message-circle',16)} Chat Com O Cliente</div>
+        <div id="pq-chat-msgs" style="flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--surface2);max-height:320px"><div style="color:var(--text3);font-size:12px;text-align:center">Carregando...</div></div>
+        <div id="pq-chat-campo" style="padding:10px;border-top:1px solid var(--border);display:flex;gap:8px">
+          <input id="pq-chat-input" maxlength="500" placeholder="Escreva Para O Cliente..." onkeydown="if(event.key==='Enter')_pqChatEnviar()" style="flex:1;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-family:Inter,sans-serif;font-size:13px;outline:none"/>
+          <button onclick="_pqChatEnviar()" style="background:#1A56DB;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">Enviar</button>
+        </div>
+      </div>
+    </div></div>`;
+  modal.classList.add('open');
+  modal.onclick=e=>{if(e.target===modal)_pqFechar();};
+  const r=await db('pedidos','GET',null,`?id=eq.${pedidoId}&select=*`);
+  const p=Array.isArray(r)&&r[0]?r[0]:null;
+  const det=document.getElementById('pq-d-detalhe');if(!det)return;
+  if(!p){det.innerHTML='Pedido Não Encontrado.';return;}
+  const tit=document.getElementById('pq-d-tit');if(tit)tit.textContent=`Pedido #${p.numero||p.id.slice(0,6)}`;
+  const entId=p.motoboy_id||p.entregador_id;
+  let ent=(typeof allMotoboys!=='undefined'?allMotoboys:[]).find(e=>e.id===entId);
+  if(entId&&!ent){const er=await db('entregadores','GET',null,`?id=eq.${entId}&select=id,nome`);ent=Array.isArray(er)?er[0]:null;}
+  const R=n=>'R$ '+(parseFloat(n)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const h=t=>t?String(t).replace('T',' ').slice(0,16).split(' ').map((x,i)=>i===0?x.split('-').reverse().slice(0,2).join('/'):x).join(' '):'—';
+  const linha=(rot,val)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border)"><span style="color:var(--text3)">${rot}</span><span style="color:var(--text);text-align:right">${val}</span></div>`;
+  const itens=Array.isArray(p.itens)?p.itens:[];
+  const cor=corStatus(getStatusKey(p));
+  det.innerHTML=`<div style="margin-bottom:10px"><span style="background:${cor}22;color:${cor};font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px">${_escHtml(getStatusLabel(p))}</span></div>
+    ${linha('Cliente',_escHtml(p.cliente_nome||p.cliente||'—'))}${linha('Telefone',_escHtml(p.telefone||'—'))}${linha('Endereço',_escHtml(p.endereco||'—'))}
+    ${linha('Pagamento',_escHtml(p.forma_pagamento||'—'))}${linha('Valor Do Pedido',parseFloat(p.valor)>0?R(p.valor):'—')}${linha('Entregador',_escHtml(ent?.nome||'—'))}
+    ${linha('Criado',h(p.created_at))}${linha('Pronto',h(p.pronto_em))}${linha('Saiu Para Entrega',h(p.em_rota_em))}${linha('Finalizado',h(p.finalizado_em))}
+    ${itens.length?`<div style="margin-top:10px;font-weight:700;color:var(--text)">Itens</div>${itens.map(it=>linha(`${_escHtml(it.quantidade||1)}x ${_escHtml(it.nome||it.descricao||'Item')}`,it.preco!=null?R(it.preco):'')).join('')}`:''}
+    ${p.descricao&&!(typeof _ehAvisoIfood==='function'&&_ehAvisoIfood(p.descricao))?`<div style="margin-top:10px;background:var(--surface2);border-radius:8px;padding:8px;color:var(--text2)">${_escHtml(p.descricao)}</div>`:''}`;
+  await _pqChatCarregar();
+  clearInterval(_pqChatTimer);_pqChatTimer=setInterval(()=>{if(!document.getElementById('modal-pq-pedido')?.classList.contains('open')){clearInterval(_pqChatTimer);return;}_pqChatCarregar();},8000);
+}
+function _pqFechar(){document.getElementById('modal-pq-pedido')?.classList.remove('open');clearInterval(_pqChatTimer);_pqChatTimer=null;_pqAbertoId=null;_pqCarregar();}
+function _pqChatHtml(m){
+  const minha=m.remetente==='loja';
+  return`<div style="align-self:${minha?'flex-end':'flex-start'};max-width:80%;display:flex;flex-direction:column">
+    <div style="font-size:10px;color:var(--text3);margin-bottom:2px;padding:0 4px;text-align:${minha?'right':'left'}">${minha?'Loja':_escHtml(m.nome||'Cliente')}</div>
+    <div style="background:${minha?'#1A56DB':'var(--surface)'};color:${minha?'#fff':'var(--text)'};border:1px solid ${minha?'transparent':'var(--border)'};border-radius:12px;padding:8px 12px;font-size:13px;white-space:pre-wrap;word-break:break-word">${_escHtml(m.texto)}</div>
+    <div style="font-size:10px;color:var(--text3);margin-top:2px;padding:0 4px;text-align:${minha?'right':'left'}">${formatarHora(m.created_at)}</div></div>`;
+}
+function _pqChatPintar(dados,erro){
+  const el=document.getElementById('pq-chat-msgs');if(!el)return;
+  if(erro){el.innerHTML=`<div style="color:var(--red);font-size:12px;text-align:center">${_escHtml(erro)}</div>`;return;}
+  const ms=Array.isArray(dados?.mensagens)?dados.mensagens:[];
+  el.innerHTML=ms.length?ms.map(_pqChatHtml).join(''):'<div style="color:var(--text3);font-size:12px;text-align:center">Nenhuma Mensagem. O Cliente Escreve Pelo Link De Rastreio Ou Pelo App.</div>';
+  el.scrollTop=el.scrollHeight;
+  const campo=document.getElementById('pq-chat-campo');
+  if(campo&&dados&&dados.aberto===false){campo.innerHTML='<div style="font-size:12px;color:var(--text3);padding:4px">Chat Encerrado Para Este Pedido.</div>';}
+}
+async function _pqChatCarregar(){
+  if(!_pqAbertoId)return;
+  const r=await _dbRpcDetalhe('loja_chat_cliente_listar',{p_pedido:_pqAbertoId});
+  _pqChatPintar(r.ok?r.data:null,r.ok?null:r.erro);
+}
+async function _pqChatEnviar(){
+  const inp=document.getElementById('pq-chat-input');const txt=(inp?.value||'').trim();
+  if(!txt||!_pqAbertoId)return;
+  inp.value='';
+  const r=await _dbRpcDetalhe('loja_chat_cliente_enviar',{p_pedido:_pqAbertoId,p_texto:txt});
+  if(!r.ok){showNotif('Mensagem Não Enviada',r.erro,'var(--red)');inp.value=txt;return;}
+  _pqChatPintar(r.data,null);
+}
+
 function abrirInfoPedido(pedidoId){
   const p=allPedidos.find(x=>x.id===pedidoId)||_tabelaPedidosDia.find(x=>x.id===pedidoId);
   if(!p)return;
@@ -10281,6 +10403,7 @@ async function renderPedidosPage(){
   const _lbl=t=>`<label style="display:block;font-size:10px;font-weight:600;color:var(--text2);margin-bottom:4px;letter-spacing:.4px;white-space:nowrap">${t}</label>`;
   document.getElementById('app-body').innerHTML=`<div class="alt-page">
     <div class="page-header"><div class="page-title">${_icone('package',22)} Pedidos</div><div style="display:flex;gap:8px">${currentPerfil!=='suporte'?`<button class="btn-sm btn-primary-sm" onclick="abrirModal('modal-pedido')">${_icone('plus',16,'btn-ico')}Novo Pedido</button>`:''}<button class="btn-sm btn-primary-sm" onclick="renderPedidosPage()">${_icone('refresh-cw',16,'btn-ico')}Atualizar</button></div></div>
+    ${currentPerfil==='loja'?_pqQuadroHtml():''}
     <div class="card" style="margin-bottom:14px"><div style="padding:14px 16px">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
         <div>${_lbl('Data Início')}<div style="display:flex;gap:4px"><input type="date" id="fp-data-ini" value="${hoje}" style="${_is}"/><input type="time" id="fp-hora-ini" value="00:00" style="${_is};width:86px"/></div></div>
@@ -10328,6 +10451,7 @@ async function renderPedidosPage(){
     _fbEscolher('fp-loja',currentUser.loja_id);
     const b=document.getElementById('fp-loja-busca');if(b)b.disabled=true;
   }
+  if(currentPerfil==='loja')_pqIniciar();
   _buscarPedidosAdmin();
 }
 async function _buscarPedidosAdmin(){
@@ -10536,7 +10660,7 @@ async function _buscarPedidosAdmin(){
   const _fpCols=_fq16Adm()?15:currentPerfil==='suporte'?11:13;
   _fpPedidos=arr;
   const _segundaIni=_inicioSemanaAtualBrasilia();
-  const _pedidosRows=arr.map(p=>{const sk=getStatusKey(p);const ent=_fpEntregadores.find(e=>e.id===(p.motoboy_id||p.entregador_id));const loja=_fpLojas.find(l=>l.id===p.loja_id);const km=p.distancia_km>0?parseFloat(p.distancia_km).toFixed(1)+'km':'—';const cobradoNum=(parseFloat(p.taxa_entrega)||0)+(parseFloat(p.gorjeta)||0);const pagoNum=parseFloat(p.taxa_motoboy)||0;const cobrado=cobradoNum>0?'R$ '+cobradoNum.toFixed(2):'—';const pago=pagoNum>0?'R$ '+pagoNum.toFixed(2):'—';const lucroLiq=cobradoNum-pagoNum;const lucroStr=cobradoNum>0?`<span style="font-weight:700;color:${lucroLiq>=0?'#22c55e':'#ef4444'}">R$ ${lucroLiq.toFixed(2)}</span>`:'—';const cobranca=loja?.tipo_cobranca==='credito'?'💳 Crédito':loja?.tipo_cobranca==='faturamento'?'📄 Faturamento':'—';return`<tr><td style="width:56px;text-align:center;vertical-align:middle;padding-left:6px;padding-right:6px">${_htmlOrigemPedido(p)}</td><td style="font-weight:700;color:var(--text)">#${p.numero||p.id?.substring(0,6)}</td><td style="font-size:12px;color:var(--text2)">${_escHtml(loja?loja.nome:'—')}</td><td>${_escHtml(p.endereco||'—')}</td>${_isSup?'':`<td style="font-weight:700;color:var(--green)">R$ ${(p.valor||0).toFixed(2)}</td>`}<td style="font-size:12px;color:var(--text2)">${ent?ent.nome:'—'}${ent&&['aceito','no_local','chegou_no_local','chegou_local','em_rota','chegou_destino','retornando'].includes(p.status_detalhado||p.status)&&_batEntHtml(ent)?'<br>'+_batEntHtml(ent):''}</td><td style="font-size:12px;color:var(--text2)">${km}</td>${_showFin?`<td style="font-size:12px;color:var(--text2)">${pago}</td>`:''}${_isSup?'':`<td style="font-size:12px;color:var(--text2)">${cobrado}</td>`}${_showFin?`<td style="font-size:12px;text-align:right">${lucroStr}</td>`:''}<td style="font-size:12px;text-align:center">${_iconsLogistica(p)}</td><td>${(_fq16Adm()||currentPerfil==='admin')?(_normDataLocal(p.created_at)>=_segundaIni?`<span class="p-badge b-${sk}" onclick="event.stopPropagation();abrirDropdownStatusRelatorio(event,'${p.id}')" style="cursor:pointer;user-select:none" title="Clique Para Alterar O Status">${getStatusLabel(p)} <span style="font-size:8px">▾</span></span>`:`<span class="p-badge b-${sk}" style="opacity:.85;cursor:not-allowed" title="Não É Possível Alterar Pedidos De Semanas Anteriores">${getStatusLabel(p)}</span>`):`<span class="p-badge b-${sk}">${getStatusLabel(p)}</span>`}</td><td style="font-size:12px;color:var(--text2)">${cobranca}</td><td style="font-size:12px;color:var(--text3)">${formatarDataHora(p.created_at)}</td><td style="text-align:center"><button onclick="event.stopPropagation();_verLinhaTempoPedido('${p.id}')" style="background:none;border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;color:var(--text2);font-family:Inter,sans-serif;white-space:nowrap">${_icone('history',16,'btn-ico')}Ver</button></td></tr>`;}).join('');
+  const _pedidosRows=arr.map(p=>{const sk=getStatusKey(p);const ent=_fpEntregadores.find(e=>e.id===(p.motoboy_id||p.entregador_id));const loja=_fpLojas.find(l=>l.id===p.loja_id);const km=p.distancia_km>0?parseFloat(p.distancia_km).toFixed(1)+'km':'—';const cobradoNum=(parseFloat(p.taxa_entrega)||0)+(parseFloat(p.gorjeta)||0);const pagoNum=parseFloat(p.taxa_motoboy)||0;const cobrado=cobradoNum>0?'R$ '+cobradoNum.toFixed(2):'—';const pago=pagoNum>0?'R$ '+pagoNum.toFixed(2):'—';const lucroLiq=cobradoNum-pagoNum;const lucroStr=cobradoNum>0?`<span style="font-weight:700;color:${lucroLiq>=0?'#22c55e':'#ef4444'}">R$ ${lucroLiq.toFixed(2)}</span>`:'—';const cobranca=loja?.tipo_cobranca==='credito'?'💳 Crédito':loja?.tipo_cobranca==='faturamento'?'📄 Faturamento':'—';return`<tr><td style="width:56px;text-align:center;vertical-align:middle;padding-left:6px;padding-right:6px">${_htmlOrigemPedido(p)}</td><td style="font-weight:700;color:var(--text)">${currentPerfil==='loja'?`<a href="javascript:void(0)" onclick="_pqAbrir('${p.id}')" style="color:#1A56DB;text-decoration:underline">#${p.numero||p.id?.substring(0,6)}</a>`:`#${p.numero||p.id?.substring(0,6)}`}</td><td style="font-size:12px;color:var(--text2)">${_escHtml(loja?loja.nome:'—')}</td><td>${_escHtml(p.endereco||'—')}</td>${_isSup?'':`<td style="font-weight:700;color:var(--green)">R$ ${(p.valor||0).toFixed(2)}</td>`}<td style="font-size:12px;color:var(--text2)">${ent?ent.nome:'—'}${ent&&['aceito','no_local','chegou_no_local','chegou_local','em_rota','chegou_destino','retornando'].includes(p.status_detalhado||p.status)&&_batEntHtml(ent)?'<br>'+_batEntHtml(ent):''}</td><td style="font-size:12px;color:var(--text2)">${km}</td>${_showFin?`<td style="font-size:12px;color:var(--text2)">${pago}</td>`:''}${_isSup?'':`<td style="font-size:12px;color:var(--text2)">${cobrado}</td>`}${_showFin?`<td style="font-size:12px;text-align:right">${lucroStr}</td>`:''}<td style="font-size:12px;text-align:center">${_iconsLogistica(p)}</td><td>${(_fq16Adm()||currentPerfil==='admin')?(_normDataLocal(p.created_at)>=_segundaIni?`<span class="p-badge b-${sk}" onclick="event.stopPropagation();abrirDropdownStatusRelatorio(event,'${p.id}')" style="cursor:pointer;user-select:none" title="Clique Para Alterar O Status">${getStatusLabel(p)} <span style="font-size:8px">▾</span></span>`:`<span class="p-badge b-${sk}" style="opacity:.85;cursor:not-allowed" title="Não É Possível Alterar Pedidos De Semanas Anteriores">${getStatusLabel(p)}</span>`):`<span class="p-badge b-${sk}">${getStatusLabel(p)}</span>`}</td><td style="font-size:12px;color:var(--text2)">${cobranca}</td><td style="font-size:12px;color:var(--text3)">${formatarDataHora(p.created_at)}</td><td style="text-align:center"><button onclick="event.stopPropagation();_verLinhaTempoPedido('${p.id}')" style="background:none;border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;color:var(--text2);font-family:Inter,sans-serif;white-space:nowrap">${_icone('history',16,'btn-ico')}Ver</button></td></tr>`;}).join('');
   // Linhas extras de crédito/débito manual de entregador — só quando adm e
   // sem filtro de loja/número (não fazem sentido pra esses filtros). Usa o
   // mesmo formato de 15 colunas do adm (com Origem); não participam de nenhum card de
@@ -18487,17 +18611,26 @@ async function renderLojaInicioPage(){
       <div class="li-slide-arte">${_liArte(s.icone,i)}</div></div>`).join('');
   const conteudos=LOJA_INICIO_CONTEUDOS.length?`<div class="li-secao-titulo">Conteúdos Para Você</div>
     <div class="li-grid2">${LOJA_INICIO_CONTEUDOS.map(c=>`<div class="card li-card"><div class="li-card-icone">${_icone('circle-play',22)}</div><div><div class="li-card-titulo">${_escHtml(c.titulo||'')}</div><div class="li-card-texto">${_escHtml(c.descricao||'')}</div>${c.url?`<a class="btn-sm btn-primary-sm" href="${_escHtml(c.url)}" target="_blank" rel="noopener" style="text-decoration:none">Assistir</a>`:''}</div></div>`).join('')}</div>`:'';
+  // loja_inicio_pedidos: Início novo (saudação, horário, itens pausados, pedidos do mês, avaliações, resumo de vendas, banners)
   body.innerHTML=`<div class="alt-page"><div class="li-wrap">
     <div class="ceo-header">
       <div class="ceo-greeting-block">
-        <h1>${_execSaud.icone} ${_execSaud.texto}, ${_execNome} <span class="ceo-badge-ceo">${_execSelo}</span></h1>
-        <div class="ceo-subtitle">Aqui Está O Resumo Da Performance Da Sua Loja Hoje.</div>
+        <h1>${_execSaud.icone} ${_execSaud.texto}, ${_escHtml(_execNome)} <span class="ceo-badge-ceo">${_execSelo}</span></h1>
+        <div class="ceo-subtitle">Aqui Está O Resumo Da Sua Loja.</div>
         <div class="ceo-frase">"${_ceoFraseDoDia()}"</div>
       </div>
     </div>
+    <div class="lip-grid">
+      <div class="card lip-card" id="lip-horario"><div class="lip-tit">${_icone('clock',18)} Horário De Funcionamento</div><div class="lip-corpo" id="lip-horario-c">Carregando...</div></div>
+      <div class="card lip-card" id="lip-pausados"><div class="lip-tit">${_icone('ban',18)} Itens Pausados</div><div class="lip-corpo" id="lip-pausados-c">Carregando...</div></div>
+      <div class="card lip-card" id="lip-mes"><div class="lip-tit">${_icone('package',18)} Pedidos Do Mês</div><div class="lip-corpo" id="lip-mes-c">Carregando...</div></div>
+      <div class="card lip-card" id="lip-avaliacoes"><div class="lip-tit">${_icone('trophy',18)} Avaliações</div><div class="lip-corpo"><div class="lip-num" style="color:var(--text3)">—</div><div class="lip-sub">Sem Avaliações Ainda. As Notas Dos Clientes Vão Aparecer Aqui.</div></div></div>
+    </div>
+    <div class="li-secao-titulo">Resumo De Vendas</div>
+    <div id="li-resumo"><div class="card" style="padding:24px;text-align:center;color:var(--text3)">Carregando...</div></div>
     <div class="ceo-block">
       <div class="ceo-block-header">
-        <span class="ceo-block-title">📈 ${_redeVisaoGeral()?'Crescimento Da Rede':'Crescimento Da Loja'}</span>
+        <span class="ceo-block-title">${_redeVisaoGeral()?'Crescimento Da Rede':'Crescimento Da Loja'}</span>
         <div class="ceo-periodo-toggle">
           <button class="ceo-periodo-btn" data-p="7d" onclick="_lojaExecSetPeriodo('7d')">7 Dias</button>
           <button class="ceo-periodo-btn active" data-p="30d" onclick="_lojaExecSetPeriodo('30d')">30 Dias</button>
@@ -18507,43 +18640,81 @@ async function renderLojaInicioPage(){
       </div>
       <div class="ceo-block-body" id="ceo-chart"><div style="color:var(--text3);text-align:center;padding:40px">Carregando...</div></div>
     </div>
+    <div class="li-secao-titulo">Novidades Da Let's Go</div>
     <div class="li-carrossel" id="li-carrossel" onmouseenter="_liPausado=true" onmouseleave="_liPausado=false">
       <div class="li-trilho" id="li-trilho">${slides}</div>
       <button class="li-seta" style="left:12px" onclick="_liIrSlide(_liSlide-1);_liIniciarTimer()" aria-label="Anterior">${_icone('chevron-left',18)}</button>
       <button class="li-seta" style="right:12px" onclick="_liIrSlide(_liSlide+1);_liIniciarTimer()" aria-label="Próximo">${_icone('chevron-right',18)}</button>
       <div class="li-pontos">${_liSlidesAtivos().map((_,i)=>`<button class="li-ponto${i===0?' ativo':''}" onclick="_liIrSlide(${i});_liIniciarTimer()" aria-label="Destaque ${i+1}"></button>`).join('')}</div>
     </div>
-    <div class="li-secao-titulo">Comece Por Aqui</div>
-    <div class="li-grid2">
-      <div class="card li-card"><div class="li-card-icone">${_icone('clipboard-list',22)}</div><div><div class="li-card-titulo">Acesse O Gestor De Pedidos</div><div class="li-card-texto">Acompanhe Seus Pedidos Em Tempo Real No Mapa, Com O Status De Cada Entrega.</div><button class="li-btn" onclick="goTab('mapa')">Acessar Gestor De Pedidos</button></div></div>
-      <div class="card li-card"><div class="li-card-icone">${_icone('plus',22)}</div><div><div class="li-card-titulo">Crie Uma Entrega</div><div class="li-card-texto">Chame Um Entregador Para Uma Nova Entrega Em Poucos Cliques.</div><button class="li-btn" onclick="_liNovoPedido()">${_icone('plus',16,'btn-ico')}Novo Pedido</button></div></div>
-    </div>
-    <div class="li-secao-titulo">Resumo De Hoje</div>
-    <div id="li-resumo"><div class="card" style="padding:24px;text-align:center;color:var(--text3)">Carregando...</div></div>
     ${conteudos}
   </div></div>`;
   _liIniciarTimer();
   _liAtualizarSlidePrepago(lojaId);
-  _lojaExecCarregar(lojaId); // grafico Crescimento Da Loja (Visao Executiva reaproveitada), nao bloqueia o resumo
-  // Resumo de hoje: só pedidos da loja logada, dia de hoje em Brasília
-  // (pedidos.created_at é timestamp sem fuso já em hora de Brasília).
-  const hoje=_dataHojeBrasilia();
-  const pedidos=await db('pedidos','GET',null,`?${_redeVisaoGeral()?`loja_id=in.(${_redeIds()})`:`loja_id=eq.${lojaId}`}&created_at=gte.${hoje}T00:00:00&created_at=lte.${hoje}T23:59:59.999&select=id,loja_id,status,status_detalhado,valor`);
-  const res=document.getElementById('li-resumo');if(!res)return;
-  const lista=(Array.isArray(pedidos)?pedidos:[]).filter(p=>_redeVisaoGeral()?_redeLojas.some(l=>l.loja_id===p.loja_id):p.loja_id===lojaId);
-  const k=p=>getStatusKey(p);
-  const canc=lista.filter(p=>k(p)==='cancelado').length,fin=lista.filter(p=>k(p)==='finalizado').length;
-  const comValor=lista.filter(p=>k(p)!=='cancelado'&&parseFloat(p.valor)>0);
-  const fat=comValor.reduce((s,p)=>s+parseFloat(p.valor),0);
+  _lojaExecCarregar(lojaId);
+  _lipCarregar(lojaId);
+
+}
+
+// loja_inicio_pedidos (pacote loja_inicio_pedidos): cartões do Início novo
+function _lipEstilos(){
+  if(document.getElementById('lip-estilos'))return;
+  const st=document.createElement('style');st.id='lip-estilos';
+  st.textContent=`.lip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+    .lip-card{padding:16px 18px;display:flex;flex-direction:column;gap:10px;border-top:3px solid #1A56DB}
+    .lip-tit{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--text)}
+    .lip-tit svg{color:#1A56DB}
+    .lip-num{font-size:26px;font-weight:800;color:var(--text);line-height:1.1}
+    .lip-sub{font-size:12px;color:var(--text3);line-height:1.45}
+    .lip-selo{display:inline-block;font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px}
+    .lip-btn{align-self:flex-start;background:none;border:1px solid #1A56DB;color:#1A56DB;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif}
+    .lip-btn:hover{background:#1A56DB;color:#fff}`;
+  document.head.appendChild(st);
+}
+function _lipHoraMin(t){const [h,m]=String(t||'').split(':').map(Number);return (h||0)*60+(m||0);}
+// aberta agora: faixa de hoje (fecha <= abre passa da meia-noite) ou faixa de ontem que passou da meia-noite
+function _lipAbertaAgora(horarios,agora){
+  const d=agora.getDay(),min=agora.getHours()*60+agora.getMinutes(),ontem=(d+6)%7;
+  return horarios.some(f=>{const a=_lipHoraMin(f.abre),b=_lipHoraMin(f.fecha);
+    if(f.dia_semana===d)return b>a?(min>=a&&min<b):(min>=a);
+    if(f.dia_semana===ontem&&b<=a)return min<b;return false;});
+}
+function _lipAgoraBrasilia(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date());const g=t=>p.find(x=>x.type===t)?.value;return new Date(+g('year'),+g('month')-1,+g('day'),+g('hour')%24,+g('minute'));}
+async function _lipCarregar(lojaId){
+  _lipEstilos();
   const R=n=>'R$ '+n.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  res.innerHTML=!lista.length
-    ?`<div class="card" style="padding:28px 24px;text-align:center"><div style="color:var(--text3);margin-bottom:8px">${_icone('package',30)}</div><div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px">Nenhum Pedido Hoje Ainda</div><div style="font-size:12.5px;color:var(--text2)">Assim Que Os Pedidos De Hoje Chegarem, O Resumo Aparece Aqui.</div></div>`
-    :`<div class="stats-grid">
-      <div class="stat-card"><div class="stat-label">Pedidos Hoje</div><div class="stat-value">${lista.length}</div></div>
-      <div class="stat-card"><div class="stat-label">Faturamento Hoje</div><div class="stat-value">${comValor.length?R(fat):'—'}</div><div style="font-size:11px;color:var(--text3);margin-top:6px">${comValor.length?`soma do valor de ${comValor.length} pedido(s) não cancelado(s)`:'valor não informado nos pedidos de hoje'}</div></div>
-      <div class="stat-card"><div class="stat-label">Finalizados</div><div class="stat-value" style="color:#22c55e!important">${fin}</div></div>
-      <div class="stat-card"><div class="stat-label">Cancelados</div><div class="stat-value" style="color:#ef4444!important">${canc}</div></div>
-    </div>`;
+  const hoje=_dataHojeBrasilia(),mes=hoje.slice(0,7)+'-01';
+  const filtroLoja=_redeVisaoGeral()?`loja_id=in.(${_redeIds()})`:`loja_id=eq.${lojaId}`;
+  const [hor,prods,cats,peds]=await Promise.all([
+    db('lojas_horarios','GET',null,`?loja_id=eq.${lojaId}&order=dia_semana.asc,abre.asc`),
+    db('cardapio_produtos','GET',null,`?loja_id=eq.${lojaId}&select=id,nome,disponivel,categoria_id`),
+    db('cardapio_categorias','GET',null,`?loja_id=eq.${lojaId}&select=id,nome,ativo`),
+    _dbTodasLinhas('pedidos',`?${filtroLoja}&created_at=gte.${mes}T00:00:00&select=id,loja_id,status,status_detalhado,valor,created_at`,1000)]);
+  // horário
+  const eh=document.getElementById('lip-horario-c');
+  if(eh){const hs=Array.isArray(hor)?hor:[];const agora=_lipAgoraBrasilia();const hojeF=hs.filter(f=>f.dia_semana===agora.getDay());
+    const aberta=!hs.length||_lipAbertaAgora(hs,agora);
+    eh.innerHTML=`<div><span class="lip-selo" style="background:${aberta?'#10b98122':'#ef444422'};color:${aberta?'#10b981':'#ef4444'}">${aberta?'Aberta Agora':'Fechada Agora'}</span></div>
+      <div class="lip-sub">${!hs.length?'Sem Horário Cadastrado: A Loja Aparece Sempre Aberta No App.':`Hoje (${_HOR_DIAS[agora.getDay()]}): ${hojeF.length?hojeF.map(x=>`${String(x.abre).slice(0,5)}–${String(x.fecha).slice(0,5)}`).join(' e '):'Fechado'}`}</div>
+      <button class="lip-btn" onclick="_horAbrir('${lojaId}')">Ajustar Horários</button>`;}
+  // itens pausados
+  const ep=document.getElementById('lip-pausados-c');
+  if(ep){const ps=(Array.isArray(prods)?prods:[]).filter(p=>!p.disponivel),cs=(Array.isArray(cats)?cats:[]).filter(c=>!c.ativo);
+    const nomes=[...cs.map(c=>'Categoria '+c.nome),...ps.map(p=>p.nome)];
+    ep.innerHTML=`<div class="lip-num" style="color:${nomes.length?'#f59e0b':'var(--text)'}">${ps.length}</div>
+      <div class="lip-sub">${nomes.length?_escHtml(nomes.slice(0,4).join(', '))+(nomes.length>4?` e mais ${nomes.length-4}`:''):'Nenhum Item Pausado.'}${cs.length?`<br>${cs.length} Categoria(s) Pausada(s).`:''}</div>
+      <button class="lip-btn" onclick="goTab('meu-cardapio')">Ver Cardápio</button>`;}
+  // pedidos do mês e resumo de vendas
+  const lista=(Array.isArray(peds)?peds:[]).filter(p=>_redeVisaoGeral()?_redeLojas.some(l=>l.loja_id===p.loja_id):p.loja_id===lojaId);
+  const k=p=>getStatusKey(p),ok=p=>k(p)!=='cancelado';
+  const em=document.getElementById('lip-mes-c');
+  if(em){const fin=lista.filter(p=>k(p)==='finalizado').length,canc=lista.filter(p=>k(p)==='cancelado').length;
+    em.innerHTML=`<div class="lip-num">${lista.length}</div><div class="lip-sub">${fin} Finalizado(s) · ${canc} Cancelado(s)</div><button class="lip-btn" onclick="goTab('pedidos')">Ver Pedidos</button>`;}
+  const res=document.getElementById('li-resumo');if(!res)return;
+  const bloco=(rot,arr)=>{const cv=arr.filter(p=>ok(p)&&parseFloat(p.valor)>0);const tot=cv.reduce((x,p)=>x+parseFloat(p.valor),0);
+    return`<div class="stat-card"><div class="stat-label">${rot}</div><div class="stat-value">${cv.length?R(tot):'—'}</div><div style="font-size:11px;color:var(--text3);margin-top:6px">${arr.filter(ok).length} Pedido(s)${cv.length?` · Ticket Médio ${R(tot/cv.length)}`:''}</div></div>`;};
+  const hojeL=lista.filter(p=>String(p.created_at||'').slice(0,10)===hoje);
+  res.innerHTML=`<div class="stats-grid">${bloco('Vendas Hoje',hojeL)}${bloco('Vendas No Mês',lista)}</div><div style="font-size:11px;color:var(--text3);margin-top:6px">Soma do valor informado nos pedidos (cancelados fora).</div>`;
 }
 
 // ── Clientes (visão loja) ──────────────────────────────────────────────
@@ -18674,95 +18845,98 @@ function _cliRenderLista(busca){
   const rod=document.getElementById('cli-rodape');if(rod)rod.textContent=lista.length>50?`Mostrando os 50 mais frequentes de ${lista.length}.`:`${lista.length} cliente(s).`;
 }
 
+// loja_inicio_pedidos (pacote loja_inicio_pedidos): Cardápio em lista — busca no topo, categoria como linha de título (Pausar categoria),
+// item com foto pequena, nome, preço e Pausar vendas; editar, excluir, Sugestões, Nova categoria e Novo produto continuam.
+// _mcProdutos passa a ter TODOS os produtos da loja (o modal de editar procura nele); _mcCarregarProdutos redesenha a lista inteira.
+let _mcBusca='';
+function _mcEstilos(){
+  if(document.getElementById('mc-estilos'))return;
+  const st=document.createElement('style');st.id='mc-estilos';
+  st.textContent=`.mc-topo{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+    .mc-busca{flex:1;min-width:200px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px;color:var(--text);font-family:Inter,sans-serif;font-size:14px;outline:none}
+    .mc-busca:focus{border-color:#1A56DB}
+    .mc-b1{background:#1A56DB;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif;white-space:nowrap}
+    .mc-b2{background:none;color:#1A56DB;border:1px solid #1A56DB;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif;white-space:nowrap}
+    .mc-b2:hover{background:#1A56DB14}
+    .mc-bp{background:none;border:1px solid var(--border);color:var(--text2);border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif;white-space:nowrap}
+    .mc-bp.pausado{border-color:#f59e0b;color:#f59e0b;background:#f59e0b14}
+    .mc-ic{background:none;border:1px solid var(--border);border-radius:6px;width:30px;height:30px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text2)}
+    .mc-ic.del{border-color:#ef4444;color:#ef4444}
+    .mc-cat{margin-bottom:14px;padding:0;overflow:hidden}
+    .mc-cat-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;background:#1A56DB10;border-left:4px solid #1A56DB;border-bottom:1px solid var(--border)}
+    .mc-cat-h.pausada{border-left-color:#f59e0b;background:#f59e0b10}
+    .mc-cat-nome{font-size:15px;font-weight:800;color:var(--text);flex:1;min-width:120px}
+    .mc-item{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border)}
+    .mc-item:last-child{border-bottom:none}
+    .mc-foto{width:48px;height:48px;border-radius:8px;object-fit:cover;flex-shrink:0;background:var(--surface2);display:flex;align-items:center;justify-content:center;color:var(--text3)}
+    .mc-nome{font-size:14px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .mc-preco{font-size:13px;font-weight:700;color:#1A56DB}
+    .mc-tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;background:#f59e0b22;color:#f59e0b;margin-left:6px}
+    @media (max-width:640px){.mc-item{flex-wrap:wrap}.mc-acoes{width:100%;justify-content:flex-end}}`;
+  document.head.appendChild(st);
+}
 async function renderMeuCardapioPage(){
   const lojaId=currentUser?.loja_id;
   if(!lojaId){document.getElementById('app-body').innerHTML='<div class="alt-page"><div class="page-header"><div class="page-title">'+_icone('utensils',22)+' Cardápio</div></div><div class="card" style="padding:32px;text-align:center;color:var(--text3)">Nenhuma Loja Associada Ao Seu Usuário.</div></div>';return;}
-  document.getElementById('app-body').innerHTML=`
-  <div class="alt-page">
-    <div class="page-header">
-      <div class="page-title">${_icone('utensils',22)} Cardápio</div>
+  _mcEstilos();_mcBusca='';
+  document.getElementById('app-body').innerHTML=`<div class="alt-page">
+    <div class="page-header"><div class="page-title">${_icone('utensils',22)} Cardápio</div></div>
+    <div class="mc-topo">
+      <input id="mc-busca" class="mc-busca" placeholder="Buscar Item Ou Categoria..." oninput="_mcBusca=this.value;_mcRenderLista()"/>
+      <button class="mc-b2" onclick="_mcSugestoesCategorias()" title="Sugestões De Categorias">Sugestões</button>
+      <button class="mc-b2" onclick="_mcAbrirModalCategoria(null)">+ Nova Categoria</button>
+      <button class="mc-b1" onclick="_mcNovoProduto(null)">+ Novo Produto</button>
     </div>
-    <div style="display:grid;grid-template-columns:260px 1fr;gap:16px;height:calc(100vh - 120px);min-height:400px">
-      <!-- Coluna esquerda: categorias -->
-      <div class="card" style="display:flex;flex-direction:column;gap:0;overflow:hidden;padding:0">
-        <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
-          <span style="font-weight:700;font-size:14px">Categorias</span>
-          <div style="display:flex;gap:6px"><button onclick="_mcSugestoesCategorias()" title="Sugestões De Categorias" style="background:none;color:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer">Sugestões</button><button onclick="_mcAbrirModalCategoria()" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">+ Nova</button></div>
-        </div>
-        <div id="mc-cat-lista" style="flex:1;overflow-y:auto;padding:8px"></div>
-      </div>
-      <!-- Coluna direita: produtos -->
-      <div class="card" style="display:flex;flex-direction:column;gap:0;overflow:hidden;padding:0">
-        <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
-          <span id="mc-prod-titulo" style="font-weight:700;font-size:14px;color:var(--text3)">← Selecione Uma Categoria</span>
-          <div style="display:flex;gap:6px"><button id="mc-btn-sug-prod" onclick="_mcSugestoesProdutos()" title="Sugestões De Produtos" style="display:none;background:none;color:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer">Sugestões</button><button id="mc-btn-novo-prod" onclick="_mcAbrirModalProduto()" style="display:none;background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">+ Novo Produto</button></div>
-        </div>
-        <div id="mc-prod-lista" style="flex:1;overflow-y:auto;padding:8px"></div>
-      </div>
-    </div>
+    <div id="mc-lista"><div class="card" style="padding:32px;text-align:center;color:var(--text3)">Carregando...</div></div>
   </div>`;
   _mcCatSelecionada=null;
   await _mcCarregarCategorias();
 }
-
 async function _mcCarregarCategorias(){
   const lojaId=currentUser?.loja_id;if(!lojaId)return;
-  _mcCategorias=await db('cardapio_categorias','GET',null,`?loja_id=eq.${lojaId}&order=ordem.asc,created_at.asc`)||[];
-  const el=document.getElementById('mc-cat-lista');if(!el)return;
-  if(!_mcCategorias.length){el.innerHTML='<div style="padding:24px;text-align:center;color:var(--text3);font-size:13px">Nenhuma Categoria.<br>Crie A Primeira!</div>';return;}
-  el.innerHTML=_mcCategorias.map(c=>`
-    <div id="mc-cat-${c.id}" onclick="_mcSelecionarCategoria('${c.id}')" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;cursor:pointer;margin-bottom:4px;border:1px solid transparent;transition:background .15s${_mcCatSelecionada===c.id?';background:var(--surface2);border-color:var(--accent)':''}">
-      <span style="font-size:18px">📁</span>
-      <div style="flex:1;min-width:0">
-        <div style="font-weight:600;font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.nome}</div>
-        <div style="font-size:11px;color:${c.ativo?'#10b981':'#ef4444'}">${c.ativo?'Ativa':'Inativa'}</div>
-      </div>
-      <div style="display:flex;gap:4px;flex-shrink:0" onclick="event.stopPropagation()">
-        <button onclick="_mcAbrirModalCategoria('${c.id}')" title="Editar" style="background:none;border:1px solid var(--border);border-radius:5px;width:26px;height:26px;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center">${_icone('pencil',16)}</button>
-        <button onclick="_mcToggleCategoria('${c.id}',${!c.ativo})" title="${c.ativo?'Desativar':'Ativar'}" style="background:none;border:1px solid var(--border);border-radius:5px;width:26px;height:26px;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center">${_icone(c.ativo?'eye-off':'eye',14)}</button>
-      </div>
-    </div>`).join('');
+  const [c,p]=await Promise.all([db('cardapio_categorias','GET',null,`?loja_id=eq.${lojaId}&order=ordem.asc,created_at.asc`),
+    db('cardapio_produtos','GET',null,`?loja_id=eq.${lojaId}&order=ordem.asc,created_at.asc`)]);
+  _mcCategorias=Array.isArray(c)?c:[];_mcProdutos=Array.isArray(p)?p:[];
+  if(!_mcCatSelecionada||!_mcCategorias.some(x=>x.id===_mcCatSelecionada))_mcCatSelecionada=_mcCategorias[0]?.id||null;
+  _mcRenderLista();
 }
-
-async function _mcSelecionarCategoria(catId){
-  _mcCatSelecionada=catId;
-  // Destaca a categoria selecionada
-  document.querySelectorAll('[id^="mc-cat-"]').forEach(el=>{el.style.background='';el.style.borderColor='transparent';});
-  const selEl=document.getElementById(`mc-cat-${catId}`);
-  if(selEl){selEl.style.background='var(--surface2)';selEl.style.borderColor='var(--accent)';}
-  const cat=_mcCategorias.find(c=>c.id===catId);
-  const titulo=document.getElementById('mc-prod-titulo');
-  const btnNovo=document.getElementById('mc-btn-novo-prod');
-  if(titulo)titulo.innerHTML=`<span style="color:var(--text)">${cat?.nome||'Produtos'}</span>`;
-  if(btnNovo)btnNovo.style.display='inline-block';
-  const btnSug=document.getElementById('mc-btn-sug-prod');if(btnSug)btnSug.style.display='inline-block';
-  await _mcCarregarProdutos(catId);
+async function _mcCarregarProdutos(){return _mcCarregarCategorias();}
+async function _mcSelecionarCategoria(catId){_mcCatSelecionada=catId;}
+function _mcNovoProduto(catId){
+  if(!_mcCategorias.length){showNotif('Crie Uma Categoria Primeiro','','var(--yellow)');return;}
+  _mcCatSelecionada=catId||_mcCatSelecionada||_mcCategorias[0].id;_mcAbrirModalProduto(null);
 }
-
-async function _mcCarregarProdutos(catId){
-  const el=document.getElementById('mc-prod-lista');if(!el)return;
-  el.innerHTML='<div style="padding:24px;text-align:center;color:var(--text3)">🔍 Carregando...</div>';
-  _mcProdutos=await db('cardapio_produtos','GET',null,`?categoria_id=eq.${catId}&order=ordem.asc,created_at.asc`)||[];
-  if(!_mcProdutos.length){el.innerHTML='<div style="padding:32px;text-align:center;color:var(--text3);font-size:13px">Nenhum Produto Nesta Categoria.<br>Clique Em "+ Novo Produto".</div>';return;}
-  el.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;padding:4px">
-    ${_mcProdutos.map(p=>`
-    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;overflow:hidden;display:flex;flex-direction:column">
-      ${p.foto_url?`<img src="${p.foto_url}" alt="${p.nome}" style="width:100%;height:120px;object-fit:cover">`:'<div style="width:100%;height:80px;background:var(--surface3);display:flex;align-items:center;justify-content:center;font-size:32px">🍽️</div>'}
-      <div style="padding:10px;flex:1;display:flex;flex-direction:column;gap:6px">
-        <div style="font-weight:700;font-size:13px;color:var(--text)">${p.nome}</div>
-        ${p.descricao?`<div style="font-size:11px;color:var(--text3);line-height:1.4">${p.descricao}</div>`:''}
-        <div style="font-size:15px;font-weight:700;color:var(--accent)">R$ ${parseFloat(p.preco||0).toFixed(2)}</div>
-        <div style="display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:6px;border-top:1px solid var(--border)">
-          <span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${p.disponivel?'#05966920':'#ef444420'};color:${p.disponivel?'#10b981':'#ef4444'};font-weight:600">${p.disponivel?'Disponível':'Indisponível'}</span>
-          <div style="margin-left:auto;display:flex;gap:4px">
-            <button onclick="_mcToggleProduto('${p.id}',${!p.disponivel})" title="${p.disponivel?'Marcar Indisponível':'Marcar Disponível'}" style="background:none;border:1px solid var(--border);border-radius:5px;width:26px;height:26px;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center">${_icone(p.disponivel?'eye-off':'eye',14)}</button>
-            <button onclick="_mcAbrirModalProduto('${p.id}')" title="Editar" style="background:none;border:1px solid var(--border);border-radius:5px;width:26px;height:26px;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center">${_icone('pencil',16)}</button>
-            <button onclick="_mcExcluirProduto('${p.id}','${(p.nome||'').replace(/'/g,"\\'")}')" title="Excluir" style="background:none;border:1px solid #ef4444;border-radius:5px;width:26px;height:26px;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center">${_icone('trash-2',16)}</button>
-          </div>
-        </div>
+function _mcSugProdutosDa(catId){_mcCatSelecionada=catId;_mcSugestoesProdutos();}
+function _mcRenderLista(){
+  const el=document.getElementById('mc-lista');if(!el)return;
+  if(!_mcCategorias.length&&!_mcProdutos.length){el.innerHTML='<div class="card" style="padding:32px;text-align:center;color:var(--text3)">Nenhuma Categoria.<br>Crie A Primeira Em "+ Nova Categoria" Ou Use As Sugestões.</div>';return;}
+  const q=_mcSugNorm(_mcBusca||'');
+  const R=n=>'R$ '+(parseFloat(n)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const grupos=[..._mcCategorias.map(c=>({c,itens:_mcProdutos.filter(p=>p.categoria_id===c.id)}))];
+  const soltos=_mcProdutos.filter(p=>!_mcCategorias.some(c=>c.id===p.categoria_id));
+  if(soltos.length)grupos.push({c:null,itens:soltos});
+  const html=grupos.map(({c,itens})=>{
+    const catBate=!q||(c&&_mcSugNorm(c.nome).includes(q));
+    const vis=catBate?itens:itens.filter(p=>_mcSugNorm(p.nome).includes(q));
+    if(q&&!catBate&&!vis.length)return'';
+    const pausada=c&&!c.ativo;
+    return`<div class="card mc-cat"><div class="mc-cat-h${pausada?' pausada':''}">
+        <div class="mc-cat-nome">${c?_escHtml(c.nome):'Sem Categoria'}${pausada?'<span class="mc-tag">Categoria Pausada</span>':''} <span style="font-size:12px;font-weight:600;color:var(--text3)">${itens.length} ${itens.length===1?'item':'itens'}</span></div>
+        ${c?`<button class="mc-bp${pausada?' pausado':''}" onclick="_mcToggleCategoria('${c.id}',${!c.ativo})">${pausada?'Retomar Categoria':'Pausar Categoria'}</button>
+        <button class="mc-b2" onclick="_mcSugProdutosDa('${c.id}')" title="Sugestões De Produtos">Sugestões</button>
+        <button class="mc-b2" onclick="_mcNovoProduto('${c.id}')">+ Novo Produto</button>
+        <button class="mc-ic" onclick="_mcAbrirModalCategoria('${c.id}')" title="Editar Categoria">${_icone('pencil',15)}</button>`:''}
       </div>
-    </div>`).join('')}
-  </div>`;
+      ${vis.length?vis.map(p=>`<div class="mc-item">
+        ${p.foto_url?`<img class="mc-foto" src="${_escHtml(p.foto_url)}" alt="" loading="lazy">`:`<div class="mc-foto">${_icone('camera',18)}</div>`}
+        <div style="flex:1;min-width:0"><div class="mc-nome">${_escHtml(p.nome)}${!p.disponivel?'<span class="mc-tag">Pausado</span>':''}</div><div class="mc-preco">${R(p.preco)}</div></div>
+        <div class="mc-acoes" style="display:flex;gap:6px;align-items:center">
+          <button class="mc-bp${p.disponivel?'':' pausado'}" onclick="_mcToggleProduto('${p.id}',${!p.disponivel})">${p.disponivel?'Pausar Vendas':'Retomar Vendas'}</button>
+          <button class="mc-ic" onclick="_mcAbrirModalProduto('${p.id}')" title="Editar">${_icone('pencil',15)}</button>
+          <button class="mc-ic del" onclick="_mcExcluirProduto('${p.id}',decodeURIComponent('${encodeURIComponent(p.nome||'')}'))" title="Excluir">${_icone('trash-2',15)}</button>
+        </div></div>`).join(''):`<div style="padding:14px;font-size:13px;color:var(--text3)">Nenhum Produto Nesta Categoria.</div>`}
+    </div>`;}).join('');
+  el.innerHTML=html||'<div class="card" style="padding:28px;text-align:center;color:var(--text3)">Nada Encontrado Para Essa Busca.</div>';
 }
 
 function _mcAbrirModalCategoria(catId){
@@ -18817,10 +18991,6 @@ async function _mcSalvarCategoria(catId){
 async function _mcToggleCategoria(catId,novoAtivo){
   await db('cardapio_categorias','PATCH',{ativo:novoAtivo},`?id=eq.${catId}`);
   await _mcCarregarCategorias();
-  if(_mcCatSelecionada===catId&&!novoAtivo){
-    const el=document.getElementById('mc-prod-lista');
-    if(el)el.innerHTML='<div style="padding:24px;text-align:center;color:var(--text3);font-size:13px">Categoria Inativa.</div>';
-  }
 }
 
 function _mcAbrirModalProduto(prodId){
@@ -18935,13 +19105,13 @@ async function _mcSalvarProduto(prodId){
 
 async function _mcToggleProduto(prodId,novoDisp){
   await db('cardapio_produtos','PATCH',{disponivel:novoDisp,updated_at:new Date().toISOString()},`?id=eq.${prodId}`);
-  if(_mcCatSelecionada)await _mcCarregarProdutos(_mcCatSelecionada);
+  await _mcCarregarCategorias();
 }
 
 async function _mcExcluirProduto(prodId,nome){
   if(!confirm(`Excluir "${nome}"? Esta Ação Não Pode Ser Desfeita.`))return;
   await db('cardapio_produtos','DELETE',null,`?id=eq.${prodId}`);
-  if(_mcCatSelecionada)await _mcCarregarProdutos(_mcCatSelecionada);
+  await _mcCarregarCategorias();
   showNotif('🗑️ Produto Excluído','');
 }
 
@@ -19321,7 +19491,58 @@ async function _iniciarRastreioPublico(pedidoId){
   }
 
   await atualizar();
+  _rastreioChatIniciar(pedidoId,cardEl);
   const intervalo=setInterval(()=>{if(pararPolling){clearInterval(intervalo);return;}atualizar();},5000);
+}
+// loja_inicio_pedidos (pacote loja_inicio_pedidos): chat do cliente com a loja no link de rastreio (fica fora do card, que é redesenhado a cada 5 s)
+let _rcPedido=null,_rcTimer=null;
+async function _rastreioChatRpc(fn,args){
+  try{const r=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,{method:'POST',headers:{apikey:SB_KEY,Authorization:`Bearer ${SB_KEY}`,'Content-Type':'application/json'},body:JSON.stringify(args)});
+    const t=await r.text();let j=null;try{j=t?JSON.parse(t):null;}catch{}
+    return r.ok?{ok:true,data:j}:{ok:false,erro:j?.message||'Não Foi Possível Carregar O Chat.',status:r.status};
+  }catch{return{ok:false,erro:'Sem Conexão.'};}
+}
+function _rastreioChatIniciar(pedidoId,cardEl){
+  if(!cardEl||!cardEl.parentNode||document.getElementById('rastreio-chat'))return;
+  _rcPedido=pedidoId;
+  const box=document.createElement('div');box.id='rastreio-chat';
+  box.style.cssText='margin-top:10px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface);font-family:Inter,sans-serif';
+  box.innerHTML=`<button id="rc-abrir" onclick="_rastreioChatAlternar()" style="width:100%;display:flex;align-items:center;justify-content:space-between;background:#1A56DB;color:#fff;border:none;padding:11px 14px;font-size:14px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif"><span>Falar Com A Loja</span><span id="rc-novas" style="display:none;background:#fff;color:#1A56DB;border-radius:20px;font-size:11px;padding:1px 8px"></span></button>
+    <div id="rc-corpo" style="display:none">
+      <div id="rc-msgs" style="max-height:260px;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--surface2)"></div>
+      <div id="rc-campo" style="display:flex;gap:8px;padding:10px;border-top:1px solid var(--border)">
+        <input id="rc-input" maxlength="500" placeholder="Escreva Para A Loja..." onkeydown="if(event.key==='Enter')_rastreioChatEnviar()" style="flex:1;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-size:14px;outline:none;font-family:Inter,sans-serif"/>
+        <button onclick="_rastreioChatEnviar()" style="background:#1A56DB;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:14px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">Enviar</button>
+      </div>
+    </div>`;
+  cardEl.parentNode.insertBefore(box,cardEl.nextSibling);
+  _rastreioChatCarregar();
+  _rcTimer=setInterval(()=>{if(!document.getElementById('rastreio-chat')){clearInterval(_rcTimer);return;}_rastreioChatCarregar();},8000);
+}
+function _rastreioChatAlternar(){const c=document.getElementById('rc-corpo');if(!c)return;const abrir=c.style.display==='none';c.style.display=abrir?'block':'none';if(abrir)_rastreioChatCarregar(true);}
+function _rastreioChatPintar(d){
+  const el=document.getElementById('rc-msgs');if(!el)return;
+  const ms=Array.isArray(d?.mensagens)?d.mensagens:[];
+  el.innerHTML=ms.length?ms.map(m=>{const meu=m.remetente==='cliente';return`<div style="align-self:${meu?'flex-end':'flex-start'};max-width:82%"><div style="font-size:10px;color:var(--text3);margin-bottom:2px;text-align:${meu?'right':'left'}">${meu?'Você':_escHtml(m.nome||'Loja')}</div><div style="background:${meu?'#1A56DB':'var(--surface)'};color:${meu?'#fff':'var(--text)'};border:1px solid ${meu?'transparent':'var(--border)'};border-radius:12px;padding:8px 12px;font-size:14px;white-space:pre-wrap;word-break:break-word">${_escHtml(m.texto)}</div></div>`;}).join('')
+    :'<div style="color:var(--text3);font-size:12px;text-align:center">Mande Uma Mensagem Para A Loja Sobre O Seu Pedido.</div>';
+  el.scrollTop=el.scrollHeight;
+  if(d&&d.aberto===false){const c=document.getElementById('rc-campo');if(c)c.innerHTML='<div style="font-size:12px;color:var(--text3)">Chat Encerrado Para Este Pedido.</div>';}
+}
+async function _rastreioChatCarregar(forcar){
+  const corpo=document.getElementById('rc-corpo');const aberto=corpo&&corpo.style.display!=='none';
+  const r=await _rastreioChatRpc('cliente_chat_listar',{p_pedido:_rcPedido});
+  if(!r.ok){if(r.status===404){document.getElementById('rastreio-chat')?.remove();}return;}
+  // fechado: só avisa quantas mensagens da loja chegaram (a lista marca como lida, então só lê com o chat aberto)
+  if(aberto||forcar)_rastreioChatPintar(r.data);
+  const novas=(r.data?.mensagens||[]).filter(m=>m.remetente==='loja'&&!m.lida).length;
+  const b=document.getElementById('rc-novas');if(b){b.style.display=novas&&!aberto?'inline':'none';b.textContent=novas;}
+}
+async function _rastreioChatEnviar(){
+  const inp=document.getElementById('rc-input');const txt=(inp?.value||'').trim();if(!txt)return;
+  inp.value='';
+  const r=await _rastreioChatRpc('cliente_chat_enviar',{p_pedido:_rcPedido,p_texto:txt});
+  if(!r.ok){inp.value=txt;const el=document.getElementById('rc-msgs');if(el)el.insertAdjacentHTML('beforeend',`<div style="color:#ef4444;font-size:12px;text-align:center">${_escHtml(r.erro)}</div>`);return;}
+  _rastreioChatPintar(r.data);
 }
 
 document.addEventListener('DOMContentLoaded',()=>{
