@@ -724,6 +724,7 @@ async function _carregarBadgeChatLoja(){
   if(currentPerfil!=='loja'||!currentUser?.loja_id)return;
   const rows=await db('mensagens_chat','GET',null,`?loja_id=eq.${currentUser.loja_id}&remetente_perfil=neq.loja&lida=eq.false&select=id`).catch(()=>[]);
   _chatNaoLidasLojaCount=Array.isArray(rows)?rows.length:0;
+  if(typeof _cvContador==='function'){_cvContador();if(document.getElementById('cv-painel')?.classList.contains('aberto')&&!document.getElementById('cv-chat'))_cvPintar();}
   const badge=document.getElementById('chat-badge-loja');
   if(!badge)return;
   if(_chatNaoLidasLojaCount>0){badge.textContent=_chatNaoLidasLojaCount>9?'9+':_chatNaoLidasLojaCount;badge.style.display='flex';}
@@ -4547,7 +4548,8 @@ async function _cvChecar(){
   _cvConexao();_cvContador();
   if(document.getElementById('cv-painel')?.classList.contains('aberto'))_cvPintar();
 }
-function _cvTotal(){return Object.values(_cvNaoLidas||{}).reduce((a,n)=>a+(+n||0),0);}
+// conversas_suporte (pacote conversas_suporte): total do ícone = clientes + suporte
+function _cvTotal(){return Object.values(_cvNaoLidas||{}).reduce((a,n)=>a+(+n||0),0)+(+_chatNaoLidasLojaCount||0);}
 function _cvContador(){
   const n=document.getElementById('cv-n');if(!n)return;
   const tot=_cvTotal();n.textContent=tot>99?'99+':String(tot);n.style.display=tot>0?'':'none';
@@ -4560,16 +4562,17 @@ function _cvAbrir(){
   p.classList.add('aberto');
   _cvChecar().then(_cvPintar);
 }
-function _cvFechar(){document.getElementById('cv-painel')?.classList.remove('aberto');}
+function _cvFechar(){document.getElementById('cv-painel')?.classList.remove('aberto');if(document.getElementById('cv-chat')){_fecharChatLoja();document.getElementById('cv-chat')?.remove();}}
 async function _cvPintar(){
   const el=document.getElementById('cv-lista');if(!el)return;
+  const sup=await _cvSuporteHtml();
   const hist=_cvHist(),ids=[...new Set([...Object.keys(_cvNaoLidas||{}),...hist.map(x=>x.id)])];
-  if(!ids.length){el.innerHTML='<div class="cv-vazio">Nenhuma conversa recebida.</div>';return;}
+  if(!ids.length){el.innerHTML=sup+'<div class="cv-vazio">Nenhuma conversa recebida.</div>';return;}
   const r=await db('pedidos','GET',null,`?id=in.(${ids.join(',')})&select=id,numero,numero_loja,cliente,cliente_nome,status,status_detalhado,created_at`);
   const ped=Object.fromEntries((Array.isArray(r)?r:[]).map(p=>[p.id,p]));
   const linhas=ids.filter(id=>ped[id]).map(id=>{const h=hist.find(x=>x.id===id);const n=+(_cvNaoLidas[id]||0);return{id,p:ped[id],h,n,ord:n?1e15+(h?.t||0):(h?.t||0)};}).sort((a,b)=>b.ord-a.ord);
-  if(!linhas.length){el.innerHTML='<div class="cv-vazio">Nenhuma conversa recebida.</div>';return;}
-  el.innerHTML=linhas.map(({id,p,h,n})=>{
+  if(!linhas.length){el.innerHTML=sup+'<div class="cv-vazio">Nenhuma conversa recebida.</div>';return;}
+  el.innerHTML=sup+linhas.map(({id,p,h,n})=>{
     const sub=n?(n>1?`${n} mensagens novas`:'1 mensagem nova'):h?.txt?`${h.de==='loja'?'Você: ':''}${_escHtml(h.txt)}`:'Conversa aberta';
     const hora=h?.em?formatarHora(h.em):'';
     return`<button class="cv-item" type="button" onclick="_cvAbrirConversa('${id}')"><span class="cv-av">${_icone('user',16)}</span>
@@ -4577,6 +4580,29 @@ async function _cvPintar(){
       <span class="cv-s" style="color:var(--text2)">#${_escHtml(p.numero_loja||p.numero||id.slice(0,6))} · ${_escHtml(getStatusLabel(p))}</span>
       <span class="cv-s${n?' nova':''}">${sub}</span></span>${n?`<span class="cv-in">${n}</span>`:''}</button>`;}).join('');
 }
+// conversas_suporte: item fixo do suporte (última mensagem da conversa da loja com o suporte; só a própria loja)
+async function _cvSuporteHtml(){
+  let u=null;
+  if(currentUser?.loja_id){const r=await db('mensagens_chat','GET',null,`?loja_id=eq.${currentUser.loja_id}&order=created_at.desc&limit=1&select=texto,remetente_perfil,created_at`).catch(()=>[]);u=Array.isArray(r)?r[0]:null;}
+  const n=+(_chatNaoLidasLojaCount||0);
+  const sub=n?(n>1?`${n} mensagens novas`:'1 mensagem nova'):u?.texto?`${u.remetente_perfil==='loja'?'Você: ':''}${_escHtml(String(u.texto).slice(0,80))}`:'Assistente Virtual e atendimento';
+  return`<button class="cv-item cv-fixo" id="cv-suporte" type="button" onclick="_cvAbrirSuporte()"><span class="cv-av" style="background:#1A56DB;color:#fff">${_icone('message-circle',16)}</span>
+    <span style="flex:1;min-width:0"><span class="cv-t"><b>Suporte Let's Go</b><span style="color:var(--text3);font-size:11px;flex-shrink:0">${u?.created_at?formatarHora(u.created_at):''}</span></span>
+    <span class="cv-s" style="color:var(--text2)">Fixado</span><span class="cv-s${n?' nova':''}">${sub}</span></span>${n?`<span class="cv-in">${n}</span>`:''}</button>`;
+}
+// abre a conversa do suporte DENTRO do painel: usa a mesma janela de sempre (_abrirChatLoja, com o assistente quando houver)
+// e muda o conteúdo dela para o painel; "voltar" retorna à lista
+function _cvAbrirSuporte(){
+  const p=document.getElementById('cv-painel');if(!p||!currentUser?.loja_id)return;
+  _abrirChatLoja();
+  const m=document.getElementById('modal-chat-loja'),box=m?.querySelector('.modal');if(!m||!box)return;
+  m.classList.remove('open');
+  p.innerHTML=`<div class="cv-cab"><span style="display:flex;align-items:center;gap:8px"><button class="cv-bt" type="button" onclick="_cvVoltar()" title="Voltar" aria-label="Voltar">&larr;</button>Suporte Let's Go</span><button class="cv-bt" type="button" onclick="_cvFechar()" title="Fechar">${_icone('x',16)}</button></div><div id="cv-chat" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
+  const alvo=document.getElementById('cv-chat');
+  [...box.children].filter(c=>!c.classList?.contains('modal-header')).forEach(c=>alvo.appendChild(c));
+  m.innerHTML='';
+}
+function _cvVoltar(){_fecharChatLoja();document.getElementById('cv-chat')?.remove();_carregarBadgeChatLoja();_cvAbrir();}
 async function _cvAbrirConversa(id){
   _cvFechar();
   if(typeof _pqNaoLidas==='object'&&_pqNaoLidas)_pqNaoLidas[id]=+(_cvNaoLidas[id]||0)||1;   // abre já no chat
@@ -6927,7 +6953,7 @@ function renderMapaPage(){
           <div class="mapa-stat" style="display:flex;align-items:center;gap:5px;padding:3px 8px"><span style="font-size:13px">❌</span><div><div class="mapa-stat-val" id="ms-cancelados" style="font-size:14px;color:#000 !important;font-family:'Poppins',sans-serif !important;font-weight:700 !important;letter-spacing:.2px">0</div><div class="mapa-stat-label" style="font-size:9px;color:#000 !important;font-family:'Poppins',sans-serif !important;font-weight:500 !important;letter-spacing:.2px">Cancelados Hoje</div></div></div>
         </div>
         <div style="position:absolute;bottom:32px;left:12px;z-index:1000;display:flex;gap:6px">
-          <button id="${currentPerfil==='loja'?'btn-chat-loja':'btn-chat-admin'}" onclick="${currentPerfil==='loja'?'_abrirChatLoja()':'_abrirChatAdmin()'}" title="${currentPerfil==='loja'?'Chat Com O Suporte':'Chat'}" class="mapa-float-btn" style="position:relative">${_icone('message-circle',16)}<span id="${currentPerfil==='loja'?'chat-badge-loja':'chat-badge-admin'}" style="display:none;position:absolute;top:-6px;right:-6px;background:#ef4444;color:#fff;border-radius:10px;min-width:18px;height:18px;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 4px"></span></button>
+          <button id="${currentPerfil==='loja'?'btn-chat-loja':'btn-chat-admin'}" onclick="${currentPerfil==='loja'?'_abrirChatLoja()':'_abrirChatAdmin()'}" title="${currentPerfil==='loja'?'Chat Com O Suporte':'Chat'}" class="mapa-float-btn" style="position:relative${currentPerfil==='loja'?';display:none':''}">${_icone('message-circle',16)}<span id="${currentPerfil==='loja'?'chat-badge-loja':'chat-badge-admin'}" style="display:none;position:absolute;top:-6px;right:-6px;background:#ef4444;color:#fff;border-radius:10px;min-width:18px;height:18px;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 4px"></span></button>
           <button id="btn-filtro-motoboys" onclick="toggleFiltroMotoboys()" title="Mostrar Todos Os Motoboys" class="mapa-float-btn">${_icone('hard-hat',16)}</button>
           <button id="btn-filtro-lojas" onclick="toggleFiltroLojas()" title="Escondendo Lojas Sem Pedido" class="mapa-float-btn">${_icone('store',16)}</button>
         </div>
