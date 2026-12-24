@@ -5538,17 +5538,17 @@ const _PQ_COLUNAS=[
   {id:'preparo',titulo:'Em Preparo',cor:'#f59e0b',st:['aguardando_pagamento','recebido','agendado']},
   {id:'pronto',titulo:'Pronto',cor:'#e91e8c',st:['pronto','aceito','no_local','chegou_local','chegou_no_local']},
   {id:'rota',titulo:'Em Rota',cor:'#1A56DB',st:['em_rota','chegou_destino','retornando']},
-  {id:'finalizados',titulo:'Finalizados',cor:'#10b981',st:['finalizado']}];
+  {id:'finalizados',titulo:'Finalizados',cor:'#10b981',st:['finalizado','cancelado']}];  // loja_inicio_pedidos v2 (pacote loja_inicio_pedidos): cancelado de hoje entra aqui
 let _pqTimer=null,_pqPedidos=[],_pqNaoLidas={},_pqChatTimer=null,_pqAbertoId=null;
 function _pqEstilos(){
   if(document.getElementById('pq-estilos'))return;
   const st=document.createElement('style');st.id='pq-estilos';
-  st.textContent=`.pq-quadro{display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:12px;margin-bottom:14px;overflow-x:auto}
+  st.textContent=`.pq-quadro{display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:12px;margin-bottom:14px;overflow-x:auto;align-items:stretch}
     @media (max-width:900px){.pq-quadro{grid-template-columns:repeat(4,78vw);scroll-snap-type:x mandatory}.pq-col{scroll-snap-align:start}}
-    .pq-col{background:var(--surface);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;max-height:360px;min-width:0}
+    .pq-col{background:var(--surface);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;min-width:0;align-self:stretch}
     .pq-col-h{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--text)}
     .pq-col-n{font-size:12px;font-weight:800;color:#fff;border-radius:20px;padding:2px 9px}
-    .pq-lista{overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+    .pq-lista{overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px;max-height:310px;flex:1}
     .pq-cartao{background:var(--surface2);border:1px solid var(--border);border-left:3px solid var(--pq-cor);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12px;color:var(--text2)}
     .pq-cartao:hover{border-color:var(--pq-cor)}
     .pq-cartao b{color:var(--text);font-size:13px}
@@ -5566,7 +5566,7 @@ async function _pqCarregar(){
   const hoje=_dataHojeBrasilia();
   const d2=new Date(Date.now()-2*864e5).toISOString().slice(0,10);
   const [r,nl]=await Promise.all([
-    db('pedidos','GET',null,`?select=id,numero,cliente,cliente_nome,status,status_detalhado,created_at,finalizado_em,valor,origem,loja_id&created_at=gte.${d2}T00:00:00&or=(status.not.in.(finalizado,cancelado),finalizado_em.gte.${hoje}T00:00:00)&order=created_at.asc${_lojaFiltro()}`),
+    db('pedidos','GET',null,`?select=id,numero,cliente,cliente_nome,status,status_detalhado,created_at,finalizado_em,updated_at,valor,origem,loja_id&created_at=gte.${d2}T00:00:00&or=(status.not.in.(finalizado,cancelado),finalizado_em.gte.${hoje}T00:00:00,and(status.eq.cancelado,updated_at.gte.${hoje}T00:00:00))&order=created_at.asc${_lojaFiltro()}`),
     _dbRpcDetalhe('loja_chat_cliente_nao_lidas',{})]);
   _pqPedidos=Array.isArray(r)?r:[];_pqNaoLidas=nl.ok&&nl.data&&typeof nl.data==='object'?nl.data:{};
   _pqRender();
@@ -5574,58 +5574,273 @@ async function _pqCarregar(){
 function _pqRender(){
   for(const c of _PQ_COLUNAS){
     let ps=_pqPedidos.filter(p=>c.st.includes(getStatusKey(p)));
-    if(c.id==='finalizados')ps=ps.slice().sort((a,b)=>String(b.finalizado_em||'').localeCompare(String(a.finalizado_em||''))).slice(0,20);
+    const total=ps.length;  // contagem: finalizados + cancelados do dia (todos, não só os 20 mostrados)
+    const _pqFim=p=>String(getStatusKey(p)==='cancelado'?(p.updated_at||p.created_at||''):(p.finalizado_em||p.created_at||''));
+    if(c.id==='finalizados')ps=ps.slice().sort((a,b)=>_pqFim(b).localeCompare(_pqFim(a))).slice(0,20);
     const n=document.getElementById(`pq-n-${c.id}`),l=document.getElementById(`pq-l-${c.id}`);
-    if(n)n.textContent=ps.length;
+    if(n)n.textContent=total;
     if(!l)continue;
-    l.innerHTML=ps.length?ps.map(p=>{const msg=+(_pqNaoLidas[p.id]||0);const hora=String(c.id==='finalizados'?(p.finalizado_em||p.created_at):p.created_at||'').slice(11,16);
+    l.innerHTML=ps.length?ps.map(p=>{const msg=+(_pqNaoLidas[p.id]||0);const canc=getStatusKey(p)==='cancelado';const hora=(c.id==='finalizados'?_pqFim(p):String(p.created_at||'')).slice(11,16);
       return`<div class="pq-cartao" style="--pq-cor:${c.cor}" onclick="_pqAbrir('${p.id}')"><div><b>#${_escHtml(p.numero||p.id.slice(0,6))}</b>${msg?`<span class="pq-msg" title="Mensagens do cliente">${msg}</span>`:''}<span style="float:right;color:var(--text3)">${hora}</span></div>
         <div style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_escHtml(p.cliente_nome||p.cliente||'Cliente')}</div>
-        <div style="margin-top:2px;color:var(--text3)">${_escHtml(getStatusLabel(p))}</div></div>`;}).join(''):`<div class="pq-vazio">Nenhum Pedido</div>`;
+        <div style="margin-top:2px;${canc?'color:#ef4444;font-weight:700':'color:var(--text3)'}">${canc?'Cancelado':_escHtml(getStatusLabel(p))}</div></div>`;}).join(''):`<div class="pq-vazio">Nenhum Pedido</div>`;
   }
 }
+// loja_inicio_pedidos v2 (pacote loja_inicio_pedidos): pedido aberto — cabeçalho, situação com tempo, abas Entrega / Itens / Pagamento e chat com o cliente
+let _pqPedidoAberto=null,_pqAba='entrega';
+function _pqDur(min){min=Math.max(0,Math.round(min));if(min<1)return'agora';const h=Math.floor(min/60),m=min%60;return h?`${h}h${m?m+'min':''}`:`${m}min`;}
+function _pqMinDesde(ts){const m=String(ts||'').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);if(!m)return null;
+  const t=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]);return (_lipAgoraBrasilia()-t)/60000;}
+// situação + tempo (horários do pedido em Brasília, sem fuso)
+function _pqSituacao(p){
+  const k=getStatusKey(p);
+  const c=(rot,ts,cor)=>{const m=_pqMinDesde(ts);return{txt:m==null?rot:`${rot} ${m<1?'agora':'há '+_pqDur(m)}`,cor};};
+  if(k==='finalizado')return c('Concluído',p.finalizado_em||p.updated_at,'#10b981');
+  if(k==='cancelado')return c('Cancelado',p.updated_at,'#ef4444');
+  if(['em_rota','chegou_destino','retornando'].includes(k))return c(k==='em_rota'?'Saiu para entrega':getStatusLabel(p),k==='em_rota'?p.em_rota_em:(p.retornando_em||p.em_rota_em),'#1A56DB');
+  if(['pronto','aceito','no_local','chegou_local','chegou_no_local'].includes(k))return c(getStatusLabel(p),p.pronto_em||p.aceito_em||p.created_at,'#e91e8c');
+  if(k==='agendado'&&p.agendado_para){const d=new Date(p.agendado_para);return{txt:`Agendado para ${d.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`,cor:'#f59e0b'};}
+  return c(getStatusLabel(p)||'Recebido',p.recebido_em||p.created_at,'#f59e0b');
+}
+function _pqMoeda(n){return 'R$ '+(parseFloat(n)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function _pqPrecoItem(it){const u=parseFloat(it.preco??it.price);if(isNaN(u))return null;const st=parseFloat(it.subtotal);return isNaN(st)?u*_comandaQtd(it):st;}
+// valores só com o que o pedido tem: itens com preço, taxa de serviço do app (valor − itens), cupom, gorjeta, total
+function _pqValores(p){
+  const itens=_comandaItens(p),comPreco=itens.filter(_itemTemPreco);
+  const somaItens=comPreco.length===itens.length&&itens.length?comPreco.reduce((s,it)=>s+(_pqPrecoItem(it)||0),0):null;
+  const total=parseFloat(p.total_pedido)||parseFloat(p.valor)||0;
+  const cupom=parseFloat(p.cupom_valor)||0,gorjeta=parseFloat(p.gorjeta)||0;
+  let servico=null,entrega=null;
+  if(p.origem==='app_cliente'&&somaItens!=null){servico=Math.round((total-somaItens)*100)/100;entrega=0;}
+  else if(somaItens!=null&&total>0){const r=Math.round((total-somaItens+cupom-gorjeta)*100)/100;if(r>=0)entrega=r;}
+  return{somaItens,servico,entrega,cupom,gorjeta,total};
+}
+function _pqAbaHtml(p,ent){
+  const L=(rot,val,forte)=>`<div class="pqd-l${forte?' forte':''}"><span>${rot}</span><span>${val}</span></div>`;
+  if(_pqAba==='itens'){
+    const itens=_comandaItens(p);
+    if(!itens.length)return`<div class="pqd-vazio">${p.descricao&&!(typeof _ehAvisoIfood==='function'&&_ehAvisoIfood(p.descricao))?_escHtml(_comandaObsPedido(p)||p.descricao):'Pedido sem itens informados.'}</div>`;
+    const obs=_comandaObsPedido(p);
+    return itens.map(it=>{const v=_pqPrecoItem(it);const ops=Array.isArray(it.options)?it.options.filter(o=>_comandaNome(o)):[];const ob=_comandaObsItem(it);
+      return`<div class="pqd-item"><div class="pqd-l"><span><b>${_comandaQtd(it)}x</b> ${_escHtml(_comandaNome(it))}</span><span>${v!=null?_pqMoeda(v):''}</span></div>${ops.map(o=>`<div class="pqd-op">${_comandaQtd(o)}x ${_escHtml(_comandaNome(o))}</div>`).join('')}${ob?`<div class="pqd-op">Obs: ${_escHtml(ob)}</div>`:''}</div>`;}).join('')
+      +(obs&&p.origem!=='app_cliente'?`<div class="pqd-obs">${_escHtml(obs)}</div>`:'');
+  }
+  if(_pqAba==='pagamento'){
+    const v=_pqValores(p),pg=_comandaPagamento(p);
+    const pago=!!(p.pagamento_confirmado||(pg&&/^PAGO/.test(pg.titulo)));
+    const tit=pg?pg.titulo.charAt(0)+pg.titulo.slice(1).toLowerCase():(p.forma_pagamento?_escHtml(p.forma_pagamento):'Não informada');
+    return(v.somaItens!=null?L('Valor dos itens',_pqMoeda(v.somaItens)):'')
+      +(v.entrega!=null?L('Taxa de entrega',v.entrega>0?_pqMoeda(v.entrega):'Grátis'):'')
+      +(v.servico!=null&&v.servico>0?L('Taxa de serviço',_pqMoeda(v.servico)):'')
+      +(v.cupom>0?L('Promoções',`<span style="color:#10b981">− ${_pqMoeda(v.cupom)}</span>`):'')
+      +(v.gorjeta>0?L('Gorjeta',_pqMoeda(v.gorjeta)):'')
+      +(v.total>0?L('Total',_pqMoeda(v.total),true):'')
+      +`<div class="pqd-pag"><div><div style="font-weight:700;color:var(--text)">${tit}</div>${pg?.sub?`<div style="font-size:12px;color:var(--text3);margin-top:2px">${_escHtml(pg.sub.charAt(0)+pg.sub.slice(1).toLowerCase())}</div>`:''}</div>${pago?'<span class="pqd-pago">Pago</span>':''}</div>`
+      +(p.cliente_documento?L('CPF na nota',_escHtml(p.cliente_documento)):'');
+  }
+  const h=ts=>{const d=_comandaDataHora(ts);return d.hora?`${d.data.slice(0,5)} ${d.hora}`:'—';};
+  return L('Endereço',_escHtml(p.endereco||'—'))
+    +(p.retirada?L('Tipo','Retirada na loja'):'')
+    +L('Entregador',_escHtml(ent?.nome||p.entregador_nome||'—'))
+    +(parseFloat(p.distancia_km)>0?L('Distância',`${parseFloat(p.distancia_km).toFixed(1).replace('.',',')} km`):'')
+    +(p.codigo_confirmacao?L('Código de entrega',_escHtml(p.codigo_confirmacao)):'')
+    +L('Criado',h(p.created_at))+(p.pronto_em?L('Pronto',h(p.pronto_em)):'')+(p.em_rota_em?L('Saiu para entrega',h(p.em_rota_em)):'')+(p.finalizado_em?L('Concluído',h(p.finalizado_em)):'');
+}
+function _pqEstilosDetalhe(){
+  if(document.getElementById('pqd-estilos'))return;
+  const st=document.createElement('style');st.id='pqd-estilos';
+  st.textContent=`.pqd-cab{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px;border-bottom:1px solid var(--border)}
+    .pqd-num{font-size:18px;font-weight:800;color:var(--text)}.pqd-cli{font-size:14px;color:var(--text2);flex:1;min-width:120px}
+    .pqd-pri{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;background:#1A56DB18;color:#1A56DB;margin-left:6px;white-space:nowrap}
+    .pqd-bt{background:none;border:1px solid var(--border);color:var(--text2);border-radius:8px;height:34px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;text-decoration:none;font-family:Inter,sans-serif}
+    .pqd-bt:hover{border-color:#1A56DB;color:#1A56DB}
+    .pqd-sit{padding:10px 18px;font-size:13px;font-weight:700;border-bottom:1px solid var(--border)}
+    .pqd-abas{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:8px}
+    .pqd-aba{background:none;border:none;border-bottom:2px solid transparent;padding:9px 12px;font-size:13px;font-weight:700;color:var(--text3);cursor:pointer;font-family:Inter,sans-serif}
+    .pqd-aba.ativa{color:#1A56DB;border-bottom-color:#1A56DB}
+    .pqd-l{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--border);font-size:13px;color:var(--text3)}
+    .pqd-l span:last-child{color:var(--text);text-align:right}.pqd-l.forte span{font-weight:800;color:var(--text);font-size:14px}
+    .pqd-item{border-bottom:1px solid var(--border);padding-bottom:4px}.pqd-item .pqd-l{border-bottom:none}.pqd-item .pqd-l span:first-child{color:var(--text)}
+    .pqd-op{font-size:12px;color:var(--text3);padding:0 0 3px 22px}.pqd-obs,.pqd-vazio{font-size:12px;color:var(--text3);padding:10px 0}
+    .pqd-pag{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface2);border-radius:10px;padding:10px 12px;margin:10px 0;font-size:13px}
+    .pqd-pago{background:#10b98122;color:#10b981;font-size:12px;font-weight:800;padding:3px 10px;border-radius:20px}
+    .pq-lateral{position:fixed;top:0;right:0;height:100vh;width:min(420px,100vw);background:var(--surface);border-left:1px solid var(--border);box-shadow:-8px 0 24px rgba(0,0,0,.18);z-index:10001;display:flex;flex-direction:column;transform:translateX(105%);transition:transform .2s}
+    .pq-lateral.aberto{transform:none}
+    .pql-cab{display:flex;align-items:flex-start;gap:10px;padding:14px 16px;border-bottom:1px solid var(--border)}
+    .pql-info{font-size:12px;color:var(--text3);margin-top:4px;display:flex;align-items:center;gap:5px}
+    .pql-msgs{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--surface2)}
+    .pql-campo{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--border)}
+    .pql-campo input{flex:1;min-width:0;background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:10px 14px;color:var(--text);font-family:Inter,sans-serif;font-size:13px;outline:none}
+    .pql-enviar{background:#1A56DB;color:#fff;border:none;border-radius:50%;width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;font-family:Inter,sans-serif}
+    .pql-rr{border-top:1px solid var(--border);padding:10px 12px;max-height:45vh;overflow-y:auto}
+    .pql-rr-t{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;color:var(--text);margin-bottom:6px}
+    .pql-rr-i{display:block;width:100%;text-align:left;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:13px;color:var(--text);cursor:pointer;font-family:Inter,sans-serif}
+    .pql-rr-i:hover{border-color:#1A56DB}
+    .pql-rr-g{display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:13px;color:var(--text)}.pql-rr-g span{flex:1;min-width:0;word-break:break-word}
+    .pql-rr-v{font-size:12px;color:var(--text3);padding:4px 0}
+    .pql-lida{display:inline-flex;vertical-align:middle;margin-left:3px}.pql-lida svg+svg{margin-left:-8px}`;
+  document.head.appendChild(st);
+}
 async function _pqAbrir(pedidoId){
+  _pqEstilosDetalhe();
   let modal=document.getElementById('modal-pq-pedido');
   if(!modal){modal=document.createElement('div');modal.id='modal-pq-pedido';modal.className='modal-overlay';document.body.appendChild(modal);}
-  _pqAbertoId=pedidoId;
-  modal.innerHTML=`<div class="modal" style="max-width:860px;width:95%"><div class="modal-header"><span class="modal-title">${_icone('package',18)} <span id="pq-d-tit">Pedido</span></span><button class="modal-close" onclick="_pqFechar()">${_icone('x',16)}</button></div>
-    <div class="modal-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">
-      <div id="pq-d-detalhe" style="font-size:13px;color:var(--text2)">Carregando...</div>
-      <div style="display:flex;flex-direction:column;border:1px solid var(--border);border-radius:10px;overflow:hidden;min-height:340px">
-        <div style="padding:10px 12px;border-bottom:1px solid var(--border);font-size:13px;font-weight:700;color:var(--text)">${_icone('message-circle',16)} Chat Com O Cliente</div>
-        <div id="pq-chat-msgs" style="flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--surface2);max-height:320px"><div style="color:var(--text3);font-size:12px;text-align:center">Carregando...</div></div>
-        <div id="pq-chat-campo" style="padding:10px;border-top:1px solid var(--border);display:flex;gap:8px">
-          <input id="pq-chat-input" maxlength="500" placeholder="Escreva Para O Cliente..." onkeydown="if(event.key==='Enter')_pqChatEnviar()" style="flex:1;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-family:Inter,sans-serif;font-size:13px;outline:none"/>
-          <button onclick="_pqChatEnviar()" style="background:#1A56DB;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif">Enviar</button>
-        </div>
-      </div>
+  _pqAbertoId=pedidoId;_pqPedidoAberto=null;_pqAba='entrega';
+  _pqLateralMontar();
+  modal.innerHTML=`<div class="modal" style="max-width:620px;width:96%;padding:0;overflow:hidden">
+    <div class="pqd-cab" id="pqd-cab"><span class="pqd-num">Pedido</span><span class="pqd-cli">Carregando...</span><button class="pqd-bt" onclick="_pqFechar()" title="Fechar">${_icone('x',16)}</button></div>
+    <div class="pqd-sit" id="pqd-sit"></div>
+    <div style="padding:12px 18px 18px"><div class="pqd-abas" id="pqd-abas"></div><div id="pq-d-detalhe" style="font-size:13px;color:var(--text2)">Carregando...</div></div>
     </div></div>`;
   modal.classList.add('open');
   modal.onclick=e=>{if(e.target===modal)_pqFechar();};
   const r=await db('pedidos','GET',null,`?id=eq.${pedidoId}&select=*`);
   const p=Array.isArray(r)&&r[0]?r[0]:null;
-  const det=document.getElementById('pq-d-detalhe');if(!det)return;
+  const det=document.getElementById('pq-d-detalhe');if(!det||_pqAbertoId!==pedidoId)return;
   if(!p){det.innerHTML='Pedido Não Encontrado.';return;}
-  const tit=document.getElementById('pq-d-tit');if(tit)tit.textContent=`Pedido #${p.numero||p.id.slice(0,6)}`;
+  _pqPedidoAberto=p;
   const entId=p.motoboy_id||p.entregador_id;
   let ent=(typeof allMotoboys!=='undefined'?allMotoboys:[]).find(e=>e.id===entId);
   if(entId&&!ent){const er=await db('entregadores','GET',null,`?id=eq.${entId}&select=id,nome`);ent=Array.isArray(er)?er[0]:null;}
-  const R=n=>'R$ '+(parseFloat(n)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const h=t=>t?String(t).replace('T',' ').slice(0,16).split(' ').map((x,i)=>i===0?x.split('-').reverse().slice(0,2).join('/'):x).join(' '):'—';
-  const linha=(rot,val)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border)"><span style="color:var(--text3)">${rot}</span><span style="color:var(--text);text-align:right">${val}</span></div>`;
-  const itens=Array.isArray(p.itens)?p.itens:[];
-  const cor=corStatus(getStatusKey(p));
-  det.innerHTML=`<div style="margin-bottom:10px"><span style="background:${cor}22;color:${cor};font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px">${_escHtml(getStatusLabel(p))}</span></div>
-    ${linha('Cliente',_escHtml(p.cliente_nome||p.cliente||'—'))}${linha('Telefone',_escHtml(p.telefone||'—'))}${linha('Endereço',_escHtml(p.endereco||'—'))}
-    ${linha('Pagamento',_escHtml(p.forma_pagamento||'—'))}${linha('Valor Do Pedido',parseFloat(p.valor)>0?R(p.valor):'—')}${linha('Entregador',_escHtml(ent?.nome||'—'))}
-    ${linha('Criado',h(p.created_at))}${linha('Pronto',h(p.pronto_em))}${linha('Saiu Para Entrega',h(p.em_rota_em))}${linha('Finalizado',h(p.finalizado_em))}
-    ${itens.length?`<div style="margin-top:10px;font-weight:700;color:var(--text)">Itens</div>${itens.map(it=>linha(`${_escHtml(it.quantidade||1)}x ${_escHtml(it.nome||it.descricao||'Item')}`,it.preco!=null?R(it.preco):'')).join('')}`:''}
-    ${p.descricao&&!(typeof _ehAvisoIfood==='function'&&_ehAvisoIfood(p.descricao))?`<div style="margin-top:10px;background:var(--surface2);border-radius:8px;padding:8px;color:var(--text2)">${_escHtml(p.descricao)}</div>`:''}`;
+  p.__ent=ent||null;
+  // primeiro pedido: nenhum pedido anterior desta loja com o mesmo cliente do app, CPF ou telefone (0800 do iFood não serve)
+  let primeiro=false,qtd=null;
+  const fone=String(p.telefone||'').replace(/\D/g,'');
+  const chave=p.cliente_id?`cliente_id=eq.${p.cliente_id}`:p.cliente_documento?`cliente_documento=eq.${encodeURIComponent(p.cliente_documento)}`:(fone.length>=10&&!fone.startsWith('0800')?`telefone=eq.${encodeURIComponent(p.telefone)}`:null);
+  if(chave){const ps=await db('pedidos','GET',null,`?loja_id=eq.${p.loja_id}&${chave}&select=id,created_at&limit=1000`);
+    if(Array.isArray(ps)){qtd=ps.length+(ps.some(x=>x.id===p.id)?0:1);primeiro=!ps.some(x=>x.id!==p.id&&String(x.created_at||'')<String(p.created_at||''));}}
+  let lojaNome=(typeof allLojas!=='undefined'&&Array.isArray(allLojas)?allLojas.find(l=>l.id===p.loja_id)?.nome:'')||'';
+  if(!lojaNome&&p.loja_id){const lr=await db('lojas','GET',null,`?id=eq.${p.loja_id}&select=nome`);lojaNome=Array.isArray(lr)&&lr[0]?lr[0].nome||'':'';}
+  p.__qtd=qtd;p.__lojaNome=lojaNome;p.__primeiro=primeiro;
+  const tel=String(p.telefone||'').trim();
+  const cab=document.getElementById('pqd-cab');
+  if(cab)cab.innerHTML=`<span class="pqd-num">#${_escHtml(p.numero_loja||p.numero||p.id.slice(0,6))}</span>
+    <span class="pqd-cli">${_escHtml(p.cliente_nome||p.cliente||'Cliente')}${primeiro?'<span class="pqd-pri">Primeiro pedido</span>':''}</span>
+    <button class="pqd-bt" onclick="_pqImprimir()" title="Imprimir">${_icone('printer',16)} Imprimir</button>
+    ${tel?`<a class="pqd-bt" href="tel:${_escHtml(tel.replace(/[^\d+]/g,''))}" title="Ligar para ${_escHtml(tel)}">${_icone('phone',16)} Ligar</a>`:''}
+    <button class="pqd-bt" onclick="_pqIrChat()" title="Chat">${_icone('message-circle',16)} Chat</button>
+    <button class="pqd-bt" onclick="_pqFechar()" title="Fechar">${_icone('x',16)}</button>`;
+  _pqPintarDetalhe();_pqLateralCab();
   await _pqChatCarregar();
-  clearInterval(_pqChatTimer);_pqChatTimer=setInterval(()=>{if(!document.getElementById('modal-pq-pedido')?.classList.contains('open')){clearInterval(_pqChatTimer);return;}_pqChatCarregar();},8000);
+  if(+(_pqNaoLidas[pedidoId]||0)>0)_pqIrChat();
+  clearInterval(_pqChatTimer);_pqChatTimer=setInterval(()=>{if(!document.getElementById('modal-pq-pedido')?.classList.contains('open')){clearInterval(_pqChatTimer);return;}_pqChatCarregar();_pqPintarSituacao();},8000);
 }
-function _pqFechar(){document.getElementById('modal-pq-pedido')?.classList.remove('open');clearInterval(_pqChatTimer);_pqChatTimer=null;_pqAbertoId=null;_pqCarregar();}
+function _pqPintarSituacao(){const p=_pqPedidoAberto,el=document.getElementById('pqd-sit');if(!p||!el)return;const s=_pqSituacao(p);el.style.color=s.cor;el.style.background=s.cor+'12';el.textContent=s.txt;}
+function _pqPintarDetalhe(){
+  const p=_pqPedidoAberto;if(!p)return;
+  _pqPintarSituacao();
+  const abas=document.getElementById('pqd-abas');
+  if(abas)abas.innerHTML=[['entrega','Entrega'],['itens','Itens'],['pagamento','Pagamento']].map(([id,rot])=>`<button class="pqd-aba${_pqAba===id?' ativa':''}" onclick="_pqTrocarAba('${id}')">${rot}</button>`).join('');
+  const det=document.getElementById('pq-d-detalhe');if(det)det.innerHTML=_pqAbaHtml(p,p.__ent);
+}
+function _pqTrocarAba(a){_pqAba=a;_pqPintarDetalhe();}
+// ---------- chat em painel à direita ----------
+const _PQ_RR_PADRAO=['Recebemos seu pedido e ele já está em preparo.','Seu pedido está pronto e aguardando o entregador.','Seu pedido saiu para entrega.','O entregador está chegando.','Obrigado pelo pedido.'];
+let _pqRR=null,_pqRRErro=false;
+function _pqLateralMontar(){
+  let el=document.getElementById('pq-lateral');
+  if(!el){el=document.createElement('div');el.id='pq-lateral';el.className='pq-lateral';document.body.appendChild(el);}
+  el.classList.remove('aberto');
+  el.innerHTML=`<div class="pql-cab" id="pql-cab"><div style="font-size:13px;color:var(--text3)">Carregando...</div><button class="pqd-bt" onclick="_pqLateralFechar()" title="Fechar Chat">${_icone('x',16)}</button></div>
+    <div id="pq-chat-msgs" class="pql-msgs"><div style="color:var(--text3);font-size:12px;text-align:center">Carregando...</div></div>
+    <div id="pql-rr" class="pql-rr" style="display:none"></div>
+    <div id="pq-chat-campo" class="pql-campo">
+      <button class="pqd-bt" onclick="_pqRRAbrir()" title="Respostas Rápidas">${_icone('zap',16)}</button>
+      <input id="pq-chat-input" maxlength="500" placeholder="Digite sua mensagem" onkeydown="if(event.key==='Enter')_pqChatEnviar()"/>
+      <button class="pql-enviar" onclick="_pqChatEnviar()" title="Enviar">${_icone('send',16)}</button>
+    </div>`;
+}
+function _pqPrevisao(p){
+  const k=getStatusKey(p),hh=ms=>new Date(ms).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'});
+  if(k==='finalizado'){const d=_comandaDataHora(p.finalizado_em);return d.hora?`Entregue às ${d.hora}`:'Entregue';}
+  if(k==='cancelado')return'Pedido cancelado';
+  if(p.retirada)return'Retirada na loja';
+  try{const ms=_indicadorPrazoPedido(p).previsaoMs;if(ms&&!isNaN(ms))return`${k==='agendado'?'Agendado para':'Previsão de entrega'} ${hh(ms)}`;}catch(e){}
+  return'';
+}
+function _pqLateralCab(){
+  const p=_pqPedidoAberto,el=document.getElementById('pql-cab');if(!p||!el)return;
+  const prev=_pqPrevisao(p);
+  el.innerHTML=`<div style="min-width:0;flex:1">
+      <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="pqd-num" style="font-size:16px">#${_escHtml(p.numero_loja||p.numero||p.id.slice(0,6))}</span>
+        <span style="font-size:14px;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_escHtml(p.cliente_nome||p.cliente||'Cliente')}</span></div>
+      ${prev?`<div class="pql-info">${_icone('clock',13)} ${_escHtml(prev)}</div>`:''}
+      <div class="pql-info">${_icone('receipt',13)} ${p.__qtd==null?'Pedidos do cliente: não identificado':p.__qtd>=1000?'1000+ pedidos nesta loja':p.__qtd===1?'1 pedido nesta loja':`${p.__qtd} pedidos nesta loja`}</div>
+      ${p.__lojaNome?`<div class="pql-info">${_icone('store',13)} ${_escHtml(p.__lojaNome)}</div>`:''}
+    </div><button class="pqd-bt" onclick="_pqLateralFechar()" title="Fechar Chat">${_icone('x',16)}</button>`;
+}
+function _pqIrChat(){document.getElementById('pq-lateral')?.classList.add('aberto');const m=document.getElementById('pq-chat-msgs');if(m)m.scrollTop=m.scrollHeight;document.getElementById('pq-chat-input')?.focus();}
+function _pqLateralFechar(){document.getElementById('pq-lateral')?.classList.remove('aberto');const r=document.getElementById('pql-rr');if(r){r.style.display='none';r.dataset.aberto='';}}
+async function _pqRRCarregar(){
+  const r=await _dbRpcDetalhe('loja_respostas_rapidas_listar',{});
+  _pqRRErro=!r.ok;_pqRR=r.ok&&Array.isArray(r.data)?r.data:[];
+}
+async function _pqRRAbrir(gerenciar){
+  const box=document.getElementById('pql-rr');if(!box)return;
+  if(box.dataset.aberto==='1'&&gerenciar===undefined){box.style.display='none';box.dataset.aberto='';return;}
+  box.dataset.aberto='1';
+  box.style.display='block';
+  if(_pqRR===null||gerenciar!==undefined)await _pqRRCarregar();
+  _pqRRPintar(!!gerenciar);
+}
+function _pqRRPintar(gerenciar){
+  const box=document.getElementById('pql-rr');if(!box)return;
+  const lista=_pqRR||[];
+  if(gerenciar){
+    box.innerHTML=`<div class="pql-rr-t"><span>Gerenciar Respostas Rápidas</span><button class="pqd-bt" onclick="_pqRRPintar(false)">Voltar</button></div>
+      ${lista.length?lista.map(r=>`<div class="pql-rr-g"><span>${_escHtml(r.texto)}</span><button class="pqd-bt" title="Editar" onclick="_pqRREditar('${r.id}')">${_icone('pencil',14)}</button><button class="pqd-bt" title="Excluir" onclick="_pqRRExcluir('${r.id}')">${_icone('trash-2',14)}</button></div>`).join(''):'<div class="pql-rr-v">Nenhuma resposta cadastrada.</div>'}
+      <div style="display:flex;gap:6px;margin-top:8px"><input id="pql-rr-novo" maxlength="300" placeholder="Nova resposta rápida" onkeydown="if(event.key==='Enter')_pqRRSalvar()" style="flex:1;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-family:Inter,sans-serif;font-size:13px;outline:none"/>
+      <button class="pql-enviar" style="width:auto;padding:0 12px;font-size:12px;font-weight:700" onclick="_pqRRSalvar()">Adicionar</button></div>`;
+    return;
+  }
+  const usar=lista.length?lista.map(r=>r.texto):_PQ_RR_PADRAO;
+  box.innerHTML=`<div class="pql-rr-t"><span>${lista.length?'Respostas Rápidas':'Sugestões'}</span>${_pqRRErro?'':`<button class="pqd-bt" onclick="_pqRRAbrir(true)">Gerenciar</button>`}</div>
+    ${usar.map((t,i)=>`<button class="pql-rr-i" onclick="_pqRRUsar(${i})">${_escHtml(t)}</button>`).join('')}
+    ${!lista.length&&!_pqRRErro?'<div class="pql-rr-v">Cadastre as respostas da sua loja em Gerenciar.</div>':''}`;
+}
+function _pqRRUsar(i){
+  const lista=_pqRR&&_pqRR.length?_pqRR.map(r=>r.texto):_PQ_RR_PADRAO;
+  const inp=document.getElementById('pq-chat-input');if(!inp||lista[i]==null)return;
+  inp.value=lista[i];const b=document.getElementById('pql-rr');if(b){b.style.display='none';b.dataset.aberto='';}inp.focus();
+}
+async function _pqRRSalvar(id){
+  const inp=document.getElementById('pql-rr-novo');const txt=(inp?.value||'').trim();if(!txt)return;
+  const r=await _dbRpcDetalhe('loja_respostas_rapidas_salvar',{p_id:id||null,p_texto:txt});
+  if(!r.ok){showNotif('Resposta Rápida',r.erro,'var(--red)');return;}
+  _pqRR=Array.isArray(r.data)?r.data:[];_pqRRPintar(true);
+}
+async function _pqRREditar(id){
+  const atual=(_pqRR||[]).find(r=>r.id===id);if(!atual)return;
+  const txt=prompt('Editar resposta rápida',atual.texto);if(txt==null||!txt.trim())return;
+  const r=await _dbRpcDetalhe('loja_respostas_rapidas_salvar',{p_id:id,p_texto:txt.trim()});
+  if(!r.ok){showNotif('Resposta Rápida',r.erro,'var(--red)');return;}
+  _pqRR=Array.isArray(r.data)?r.data:[];_pqRRPintar(true);
+}
+async function _pqRRExcluir(id){
+  if(!confirm('Excluir esta resposta rápida?'))return;
+  const r=await _dbRpcDetalhe('loja_respostas_rapidas_excluir',{p_id:id});
+  if(!r.ok){showNotif('Resposta Rápida',r.erro,'var(--red)');return;}
+  _pqRR=Array.isArray(r.data)?r.data:[];_pqRRPintar(true);
+}
+function _pqImprimir(){
+  const p=_pqPedidoAberto;if(!p)return;
+  const lojaNome=(typeof allLojas!=='undefined'&&Array.isArray(allLojas)?allLojas.find(l=>l.id===p.loja_id)?.nome:'')||'';
+  const w=window.open('','_blank','width=420,height=760');
+  if(!w){showNotif('Comanda','Libere as janelas pop-up deste site para imprimir.','var(--red)');return;}
+  w.document.write(_comandaHtml(p,lojaNome));w.document.close();w.focus();setTimeout(()=>w.print(),400);
+}
+function _pqFechar(){_pqLateralFechar();document.getElementById('modal-pq-pedido')?.classList.remove('open');clearInterval(_pqChatTimer);_pqChatTimer=null;_pqAbertoId=null;_pqCarregar();}
+// loja_inicio_pedidos v2 (pacote loja_inicio_pedidos): balão do chat lateral — cliente à esquerda, loja à direita, hora e sinal de lida
+function _pqBalao(m){
+  const minha=m.remetente==='loja';
+  const lida=minha?(m.lida?`<span class="pql-lida" title="Lida pelo cliente" style="color:#1A56DB">${_icone('check',13)}${_icone('check',13)}</span>`:`<span class="pql-lida" title="Enviada" style="color:var(--text3)">${_icone('check',13)}</span>`):'';
+  return`<div style="align-self:${minha?'flex-end':'flex-start'};max-width:80%;display:flex;flex-direction:column">
+    ${minha?'':`<div style="font-size:10px;color:var(--text3);margin-bottom:2px;padding:0 4px">${_escHtml(m.nome||'Cliente')}</div>`}
+    <div style="background:${minha?'#1A56DB':'var(--surface)'};color:${minha?'#fff':'var(--text)'};border:1px solid ${minha?'transparent':'var(--border)'};border-radius:${minha?'14px 14px 4px 14px':'14px 14px 14px 4px'};padding:8px 12px;font-size:13px;white-space:pre-wrap;word-break:break-word">${_escHtml(m.texto)}</div>
+    <div style="font-size:10px;color:var(--text3);margin-top:2px;padding:0 4px;text-align:${minha?'right':'left'}">${formatarHora(m.created_at)}${lida}</div></div>`;
+}
 function _pqChatHtml(m){
+  if(document.getElementById('pq-lateral'))return _pqBalao(m);
   const minha=m.remetente==='loja';
   return`<div style="align-self:${minha?'flex-end':'flex-start'};max-width:80%;display:flex;flex-direction:column">
     <div style="font-size:10px;color:var(--text3);margin-bottom:2px;padding:0 4px;text-align:${minha?'right':'left'}">${minha?'Loja':_escHtml(m.nome||'Cliente')}</div>
