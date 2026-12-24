@@ -5556,6 +5556,69 @@ function _pqEstilos(){
     .pq-vazio{font-size:12px;color:var(--text3);text-align:center;padding:14px 6px}`;
   document.head.appendChild(st);
 }
+// loja_inicio_pedidos v3 (pacote loja_inicio_pedidos): modos Expedição / Lista de pedidos e Configurações (em breve)
+function _pqModo(){try{return localStorage.getItem('lg_pedidos_modo')==='lista'?'lista':'expedicao';}catch(e){return'expedicao';}}
+function _pqModosHtml(){
+  _pqEstilos();_pqModosEstilos();
+  return`<div class="pq-barra" id="pq-barra">
+    <div class="pq-modos" role="tablist">
+      <button class="pq-modo" id="pq-modo-expedicao" onclick="_pqModoTrocar('expedicao')">${_icone('clipboard-list',15)} Expedição</button>
+      <button class="pq-modo" id="pq-modo-lista" onclick="_pqModoTrocar('lista')">${_icone('menu',15)} Lista De Pedidos</button>
+    </div>
+    <button class="pq-cfg-bt" onclick="_pqConfigAbrir()">${_icone('settings',15)} Configurações</button>
+  </div>`;
+}
+function _pqModosEstilos(){
+  if(document.getElementById('pq-modos-estilos'))return;
+  const st=document.createElement('style');st.id='pq-modos-estilos';
+  st.textContent=`.pq-barra{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+    .pq-modos{display:inline-flex;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:3px;gap:3px}
+    .pq-modo{background:none;border:none;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:700;color:var(--text3);cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:Inter,sans-serif;white-space:nowrap}
+    .pq-modo.ativo{background:#1A56DB;color:#fff}
+    .pq-cfg-bt{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 14px;font-size:13px;font-weight:700;color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:Inter,sans-serif}
+    .pq-cfg-bt:hover{border-color:#1A56DB;color:#1A56DB}
+    .alt-page.pq-m-expedicao>*:not(.page-header):not(.pq-barra):not(.pq-quadro){display:none!important}
+    .alt-page.pq-m-lista>.pq-quadro{display:none!important}
+    .alt-page.pq-m-expedicao>.pq-quadro{height:calc(100vh - var(--pq-topo,200px));min-height:320px;margin-bottom:0}
+    .alt-page.pq-m-expedicao .pq-col{min-height:0}.alt-page.pq-m-expedicao .pq-lista{max-height:none;min-height:0}
+    .pq-cfg-l{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;border-bottom:1px solid var(--border)}
+    .pq-cfg-l b{display:block;font-size:14px;color:var(--text)}.pq-cfg-l small{display:block;font-size:12px;color:var(--text3);margin-top:3px}
+    .pq-breve{font-size:11px;font-weight:800;color:#1A56DB;background:#1A56DB18;border-radius:20px;padding:2px 9px;margin-left:6px;vertical-align:middle}
+    .pq-chave{width:42px;height:24px;border-radius:12px;background:var(--border);position:relative;flex-shrink:0;opacity:.6;cursor:not-allowed}
+    .pq-chave::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff}`;
+  document.head.appendChild(st);
+}
+function _pqModoAplicar(){
+  const m=_pqModo(),pg=document.querySelector('#app-body .alt-page')||document.getElementById('pq-quadro')?.parentElement;
+  if(pg){pg.classList.remove('pq-m-expedicao','pq-m-lista');pg.classList.add('pq-m-'+m);}
+  for(const k of ['expedicao','lista']){const b=document.getElementById('pq-modo-'+k);if(b){b.classList[k===m?'add':'remove']('ativo');b.setAttribute('aria-selected',k===m?'true':'false');}}
+  _pqAjustarAltura();
+}
+function _pqAjustarAltura(){
+  const q=document.getElementById('pq-quadro');if(!q||!q.getBoundingClientRect||!q.style?.setProperty)return;
+  const topo=Math.max(0,Math.round(q.getBoundingClientRect().top+(window.scrollY||0)))+16;
+  q.style.setProperty('--pq-topo',topo+'px');
+}
+function _pqModoTrocar(m){
+  try{localStorage.setItem('lg_pedidos_modo',m==='lista'?'lista':'expedicao');}catch(e){}
+  _pqModoAplicar();
+  if(m!=='lista')_pqCarregar();
+}
+if(typeof window!=='undefined'&&window.addEventListener)window.addEventListener('resize',()=>{if(document.getElementById('pq-quadro'))_pqAjustarAltura();});
+function _pqConfigAbrir(){
+  let modal=document.getElementById('modal-pq-config');
+  if(!modal){modal=document.createElement('div');modal.id='modal-pq-config';modal.className='modal-overlay';document.body.appendChild(modal);}
+  const linha=(tit,txt)=>`<div class="pq-cfg-l"><div><b>${tit}<span class="pq-breve">Em breve</span></b><small>${txt}</small></div><div class="pq-chave" role="switch" aria-checked="false" aria-disabled="true" title="Em breve"></div></div>`;
+  modal.innerHTML=`<div class="modal" style="max-width:460px;width:94%">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><div style="font-size:17px;font-weight:800;color:var(--text)">${_icone('settings',18)} Configurações</div>
+      <button class="pq-cfg-bt" style="padding:6px 8px" onclick="document.getElementById('modal-pq-config').classList.remove('open')" title="Fechar">${_icone('x',16)}</button></div>
+    ${linha('Aceite automático','Pedidos do app entram em preparo sem precisar aceitar.')}
+    ${linha('Agendamento de pedidos','Clientes do app escolhem dia e horário para receber.')}
+    <div style="font-size:12px;color:var(--text3);margin-top:12px">Por enquanto os pedidos do app continuam sendo aceitos pela loja, depois de confirmar o pagamento.</div>
+  </div>`;
+  modal.classList.add('open');
+  modal.onclick=e=>{if(e.target===modal)modal.classList.remove('open');};
+}
 function _pqQuadroHtml(){
   _pqEstilos();
   return`<div class="pq-quadro" id="pq-quadro">${_PQ_COLUNAS.map(c=>`<div class="pq-col" style="--pq-cor:${c.cor}"><div class="pq-col-h"><span>${c.titulo}</span><span class="pq-col-n" id="pq-n-${c.id}" style="background:${c.cor}">0</span></div><div class="pq-lista" id="pq-l-${c.id}"><div class="pq-vazio">Carregando...</div></div></div>`).join('')}</div>`;
@@ -5563,6 +5626,7 @@ function _pqQuadroHtml(){
 function _pqIniciar(){clearInterval(_pqTimer);_pqCarregar();_pqTimer=setInterval(()=>{if(!document.getElementById('pq-quadro')){clearInterval(_pqTimer);_pqTimer=null;return;}_pqCarregar();},20000);}
 async function _pqCarregar(){
   if(!document.getElementById('pq-quadro'))return;
+  if(_pqModo()==='lista')return;
   const hoje=_dataHojeBrasilia();
   const d2=new Date(Date.now()-2*864e5).toISOString().slice(0,10);
   const [r,nl]=await Promise.all([
@@ -10618,7 +10682,7 @@ async function renderPedidosPage(){
   const _lbl=t=>`<label style="display:block;font-size:10px;font-weight:600;color:var(--text2);margin-bottom:4px;letter-spacing:.4px;white-space:nowrap">${t}</label>`;
   document.getElementById('app-body').innerHTML=`<div class="alt-page">
     <div class="page-header"><div class="page-title">${_icone('package',22)} Pedidos</div><div style="display:flex;gap:8px">${currentPerfil!=='suporte'?`<button class="btn-sm btn-primary-sm" onclick="abrirModal('modal-pedido')">${_icone('plus',16,'btn-ico')}Novo Pedido</button>`:''}<button class="btn-sm btn-primary-sm" onclick="renderPedidosPage()">${_icone('refresh-cw',16,'btn-ico')}Atualizar</button></div></div>
-    ${currentPerfil==='loja'?_pqQuadroHtml():''}
+    ${currentPerfil==='loja'?_pqModosHtml()+_pqQuadroHtml():''}
     <div class="card" style="margin-bottom:14px"><div style="padding:14px 16px">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
         <div>${_lbl('Data Início')}<div style="display:flex;gap:4px"><input type="date" id="fp-data-ini" value="${hoje}" style="${_is}"/><input type="time" id="fp-hora-ini" value="00:00" style="${_is};width:86px"/></div></div>
@@ -10666,7 +10730,7 @@ async function renderPedidosPage(){
     _fbEscolher('fp-loja',currentUser.loja_id);
     const b=document.getElementById('fp-loja-busca');if(b)b.disabled=true;
   }
-  if(currentPerfil==='loja')_pqIniciar();
+  if(currentPerfil==='loja'){_pqModoAplicar();_pqIniciar();}
   _buscarPedidosAdmin();
 }
 async function _buscarPedidosAdmin(){
