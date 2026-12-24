@@ -5557,21 +5557,21 @@ function _pqEstilos(){
   document.head.appendChild(st);
 }
 // loja_inicio_pedidos v3 (pacote loja_inicio_pedidos): modos Expedição / Lista de pedidos e Configurações (em breve)
-function _pqModo(){try{return localStorage.getItem('lg_pedidos_modo')==='lista'?'lista':'expedicao';}catch(e){return'expedicao';}}
+// loja_inicio_pedidos v4 (pacote loja_inicio_pedidos): Lista De Pedidos é o padrão e a tela sempre abre nela
+let _pqModoAtual='lista';
+function _pqModo(){return _pqModoAtual==='expedicao'?'expedicao':'lista';}
 function _pqModosHtml(){
   _pqEstilos();_pqModosEstilos();
-  return`<div class="pq-barra" id="pq-barra">
-    <div class="pq-modos" role="tablist">
-      <button class="pq-modo" id="pq-modo-expedicao" onclick="_pqModoTrocar('expedicao')">${_icone('clipboard-list',15)} Expedição</button>
+  return`<div class="pq-modos" id="pq-barra" role="tablist">
       <button class="pq-modo" id="pq-modo-lista" onclick="_pqModoTrocar('lista')">${_icone('menu',15)} Lista De Pedidos</button>
-    </div>
-    <button class="pq-cfg-bt" onclick="_pqConfigAbrir()">${_icone('settings',15)} Configurações</button>
-  </div>`;
+      <button class="pq-modo" id="pq-modo-expedicao" onclick="_pqModoTrocar('expedicao')">${_icone('clipboard-list',15)} Expedição</button>
+    </div>`;
 }
 function _pqModosEstilos(){
   if(document.getElementById('pq-modos-estilos'))return;
   const st=document.createElement('style');st.id='pq-modos-estilos';
   st.textContent=`.pq-barra{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+    .alt-page.pq-m-lista>.page-header,.alt-page.pq-m-expedicao>.page-header{flex-wrap:wrap;gap:10px}
     .pq-modos{display:inline-flex;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:3px;gap:3px}
     .pq-modo{background:none;border:none;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:700;color:var(--text3);cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:Inter,sans-serif;white-space:nowrap}
     .pq-modo.ativo{background:#1A56DB;color:#fff}
@@ -5600,7 +5600,7 @@ function _pqAjustarAltura(){
   q.style.setProperty('--pq-topo',topo+'px');
 }
 function _pqModoTrocar(m){
-  try{localStorage.setItem('lg_pedidos_modo',m==='lista'?'lista':'expedicao');}catch(e){}
+  _pqModoAtual=m==='expedicao'?'expedicao':'lista';
   _pqModoAplicar();
   if(m!=='lista')_pqCarregar();
 }
@@ -10681,8 +10681,8 @@ async function renderPedidosPage(){
   const _is='padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;background:var(--surface2);color:var(--text);font-family:Inter,sans-serif';
   const _lbl=t=>`<label style="display:block;font-size:10px;font-weight:600;color:var(--text2);margin-bottom:4px;letter-spacing:.4px;white-space:nowrap">${t}</label>`;
   document.getElementById('app-body').innerHTML=`<div class="alt-page">
-    <div class="page-header"><div class="page-title">${_icone('package',22)} Pedidos</div><div style="display:flex;gap:8px">${currentPerfil!=='suporte'?`<button class="btn-sm btn-primary-sm" onclick="abrirModal('modal-pedido')">${_icone('plus',16,'btn-ico')}Novo Pedido</button>`:''}<button class="btn-sm btn-primary-sm" onclick="renderPedidosPage()">${_icone('refresh-cw',16,'btn-ico')}Atualizar</button></div></div>
-    ${currentPerfil==='loja'?_pqModosHtml()+_pqQuadroHtml():''}
+    <div class="page-header"><div class="page-title">${_icone('package',22)} Pedidos</div>${currentPerfil==='loja'?_pqModosHtml():`<div style="display:flex;gap:8px">${currentPerfil!=='suporte'?`<button class="btn-sm btn-primary-sm" onclick="abrirModal('modal-pedido')">${_icone('plus',16,'btn-ico')}Novo Pedido</button>`:''}<button class="btn-sm btn-primary-sm" onclick="renderPedidosPage()">${_icone('refresh-cw',16,'btn-ico')}Atualizar</button></div>`}</div>
+    ${currentPerfil==='loja'?_pqQuadroHtml():''}
     <div class="card" style="margin-bottom:14px"><div style="padding:14px 16px">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
         <div>${_lbl('Data Início')}<div style="display:flex;gap:4px"><input type="date" id="fp-data-ini" value="${hoje}" style="${_is}"/><input type="time" id="fp-hora-ini" value="00:00" style="${_is};width:86px"/></div></div>
@@ -10730,7 +10730,7 @@ async function renderPedidosPage(){
     _fbEscolher('fp-loja',currentUser.loja_id);
     const b=document.getElementById('fp-loja-busca');if(b)b.disabled=true;
   }
-  if(currentPerfil==='loja'){_pqModoAplicar();_pqIniciar();}
+  if(currentPerfil==='loja'){_pqModoAtual='lista';_pqModoAplicar();_pqIniciar();}
   _buscarPedidosAdmin();
 }
 async function _buscarPedidosAdmin(){
