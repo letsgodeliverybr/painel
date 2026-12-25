@@ -9969,7 +9969,7 @@ async function criarNovoEntregador(){
 
 async function _renderUsuariosTab(el){
   el.innerHTML=`<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn-sm btn-primary-sm" onclick="abrirModalUsuario()">${_icone('plus',16,'btn-ico')}Novo Usuário</button><button class="btn-sm btn-primary-sm" onclick="renderCadastrosPage('usuarios')">${_icone('refresh-cw',16,'btn-ico')}Atualizar</button></div><div class="card"><div style="overflow-x:auto"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Loja</th><th>Status</th><th>Criado Em</th><th>Ações</th></tr></thead><tbody id="tbody-cad-usuarios"></tbody></table></div></div>`;
-  const data=await db('usuarios_painel','GET',null,`?perfil=neq.loja&order=created_at.desc&select=${_UP_COLS}`),lojas=await db('lojas','GET',null,'');
+  const data=await db('usuarios_painel','GET',null,`?perfil=neq.loja&oculto_em=is.null&order=created_at.desc&select=${_UP_COLS}`),lojas=await db('lojas','GET',null,'');
   const tbody=document.getElementById('tbody-cad-usuarios');if(!tbody)return;
   const badgeMap={adm:'badge-adm',loja:'badge-loja',suporte:'badge-suporte'};
   tbody.innerHTML=data.length===0?'<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text3)">Nenhum Usuário</td></tr>':data.map(u=>{const loja=lojas.find(l=>l.id===u.loja_id);return`<tr><td style="font-weight:600;color:var(--text)">${u.nome}</td><td style="font-size:12px">${u.email}</td><td><span class="user-perfil-badge ${badgeMap[u.perfil]||''}">${u.perfil?.toUpperCase()}</span></td><td style="font-size:12px;color:var(--text3)">${loja?loja.nome:'—'}</td><td><span class="p-badge b-${u.ativo?'em_rota':'fila'}">${u.ativo?'Ativo':'Inativo'}</span></td><td style="font-size:12px;color:var(--text3)">${formatarDataHora(u.created_at)}</td><td><button onclick="abrirEditarUsuario('${u.id}')" style="background:none;border:1px solid var(--border);border-radius:6px;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:14px;">${_icone('pencil',16)}</button></td></tr>`;}).join('');
@@ -13430,9 +13430,10 @@ function _clfFimHtml(){
     <button class="clf-btn clf-btn-pri" onclick="_clfSair()">${_icone('arrow-left',18)}Voltar Ao Login</button></div></div>`;
 }
 
+// ocultar_usuario_painel (pacote ocultar_usuario_thalyson)
 async function renderUsuariosPage(){
   document.getElementById('app-body').innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone('users',22)} Usuários Do Painel</div><button class="btn-sm btn-primary-sm" onclick="abrirModalUsuario()">${_icone('plus',16,'btn-ico')}Novo Usuário</button></div><div class="card"><div style="overflow-x:auto"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Loja</th><th>Status</th><th>Criado Em</th></tr></thead><tbody id="tbody-usuarios"></tbody></table></div></div></div>`;
-  const data=await db('usuarios_painel','GET',null,`?perfil=neq.loja&order=created_at.desc&select=${_UP_COLS}`),lojas=await db('lojas','GET',null,'');
+  const data=await db('usuarios_painel','GET',null,`?perfil=neq.loja&oculto_em=is.null&order=created_at.desc&select=${_UP_COLS}`),lojas=await db('lojas','GET',null,'');
   const tbody=document.getElementById('tbody-usuarios');if(!tbody)return;
   const badgeMap={adm:'badge-adm',loja:'badge-loja',suporte:'badge-suporte'};
   tbody.innerHTML=data.length===0?'<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--text3)">Nenhum Usuário</td></tr>':data.map(u=>{const loja=lojas.find(l=>l.id===u.loja_id);return`<tr><td style="font-weight:600;color:var(--text)">${u.nome}</td><td style="font-size:12px">${u.email}</td><td><span class="user-perfil-badge ${badgeMap[u.perfil]||''}">${u.perfil?.toUpperCase()}</span></td><td style="font-size:12px;color:var(--text3)">${loja?loja.nome:'—'}</td><td><span class="p-badge b-${u.ativo?'em_rota':'fila'}">${u.ativo?'Ativo':'Inativo'}</span></td><td style="font-size:12px;color:var(--text3)">${u.created_at?formatarDataHora(u.created_at):'—'}</td></tr>`;}).join('');
