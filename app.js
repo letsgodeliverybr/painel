@@ -4430,7 +4430,7 @@ async function marcarPedidoPronto(pedidoId, statusAtual){
 // neste navegador (localStorage, por id de usuário). Amplia a área da tela
 // (#app-body) e o topo com CSS zoom; o mapa volta a 100% (zoom inverso),
 // senão o Leaflet erra o ponto do clique. Janelas e menus soltos não mudam.
-const _FONTE_OPCOES=[[1,'Padrão'],[1.12,'Grande'],[1.25,'Maior'],[1.5,'Extra Grande']];  // painel_zoom_150 (pacote painel_zoom_150)
+const _FONTE_OPCOES=[[1,'Padrão'],[1.12,'Grande'],[1.25,'Maior'],[1.4,'Extra Grande']];  // pedidos_topo_so_seletor: Extra Grande 140%  // painel_zoom_150 (pacote painel_zoom_150)
 function _fonteChave(){return currentUser?.id?'lg_fonte_'+currentUser.id:null;}
 function _fonteAplicar(z){
   let st=document.getElementById('fonte-styles');
@@ -4442,7 +4442,8 @@ function _fonteAplicar(z){
 }
 function _fonteIniciar(){
   const k=_fonteChave();if(!k)return;
-  const z=parseFloat(localStorage.getItem(k)||'1')||1;
+  let z=parseFloat(localStorage.getItem(k)||'1')||1;
+  if(z===1.5){z=1.4;localStorage.setItem(k,'1.4');}   // pedidos_topo_so_seletor: Extra Grande era 150%, agora 140%
   _fonteAplicar(z);
   if(document.getElementById('fonte-btn'))return;
   const ui=document.querySelector('.topbar-right .user-info');if(!ui)return;
@@ -5685,7 +5686,7 @@ async function _ifoodValidarCodigo(pedidoId,action,inputId){
 
 // loja_inicio_pedidos (pacote loja_inicio_pedidos): quadro de pedidos da loja e pedido aberto com chat do cliente
 const _PQ_COLUNAS=[
-  {id:'preparo',titulo:'Em Preparo',cor:'#f59e0b',st:['aguardando_pagamento','recebido','agendado']},
+  {id:'preparo',titulo:'Em Preparo',cor:'#ef4444',st:['aguardando_pagamento','recebido','agendado']},
   {id:'pronto',titulo:'Pronto',cor:'#e91e8c',st:['pronto','aceito','no_local','chegou_local','chegou_no_local']},
   {id:'rota',titulo:'Em Rota',cor:'#1A56DB',st:['em_rota','chegou_destino','retornando']},
   {id:'finalizados',titulo:'Finalizados',cor:'#10b981',st:['finalizado','cancelado']}];  // loja_inicio_pedidos v2 (pacote loja_inicio_pedidos): cancelado de hoje entra aqui
@@ -10861,12 +10862,13 @@ function _supTravarDia(){
 function _batVer(){return currentPerfil==='adm'||currentPerfil==='suporte'||currentPerfil==='franqueado';}
 function _batEnt(e){if(!e||e.bateria==null||e.bateria==='')return null;const b=parseInt(e.bateria,10);if(isNaN(b))return null;const t=e.bateria_em?Date.parse(e.bateria_em):NaN;const min=isNaN(t)?null:Math.max(0,Math.round((Date.now()-t)/60000));const velha=min==null||min>15;const cor=velha?'#6b7280':b<=20?'#DC2626':b<=40?'#D97706':'#059669';const quando=min==null?'':min<1?'agora':min<60?`há ${min} min`:min<1440?`há ${Math.floor(min/60)} h`:`há ${Math.floor(min/1440)} d`;return{b:Math.max(0,Math.min(100,b)),cor,quando,velha};}
 function _batEntHtml(e,sempreIdade){if(!_batVer())return'';const x=_batEnt(e);if(!x)return'';return`<span title="Bateria do celular do entregador${x.quando?' ('+x.quando+')':''}" style="font-size:11px;font-weight:700;color:${x.cor};white-space:nowrap">🔋 ${x.b}%${(sempreIdade||x.velha)&&x.quando?` <span style="font-weight:400">· ${x.quando}</span>`:''}</span>`;}
+// pedidos_topo_so_seletor (pacote pedidos_topo_so_seletor): topo de Pedidos do ADM/suporte/franqueado só com o seletor Lista/Expedição (sem Novo Pedido e sem Atualizar)
 async function renderPedidosPage(){
   const hoje=_dataHojeBrasilia();
   const _is='padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;background:var(--surface2);color:var(--text);font-family:Inter,sans-serif';
   const _lbl=t=>`<label style="display:block;font-size:10px;font-weight:600;color:var(--text2);margin-bottom:4px;letter-spacing:.4px;white-space:nowrap">${t}</label>`;
   document.getElementById('app-body').innerHTML=`<div class="alt-page">
-    <div class="page-header"><div class="page-title">${_icone('package',22)} Pedidos</div>${currentPerfil==='loja'?_pqModosHtml():`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${_pqModosHtml()}${currentPerfil!=='suporte'?`<button class="btn-sm btn-primary-sm" onclick="abrirModal('modal-pedido')">${_icone('plus',16,'btn-ico')}Novo Pedido</button>`:''}<button class="btn-sm btn-primary-sm" onclick="renderPedidosPage()">${_icone('refresh-cw',16,'btn-ico')}Atualizar</button></div>`}</div>
+    <div class="page-header"><div class="page-title">${_icone('package',22)} Pedidos</div>${currentPerfil==='loja'?_pqModosHtml():`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${_pqModosHtml()}</div>`}</div>
     ${currentPerfil==='loja'?_pqQuadroHtml():''}
     <div class="card pq-filtros" style="margin-bottom:14px"><div style="padding:14px 16px">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
