@@ -5727,8 +5727,7 @@ function _pqModosEstilos(){
     .pq-modo.ativo{background:#1A56DB;color:#fff}
     .pq-cfg-bt{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 14px;font-size:13px;font-weight:700;color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:Inter,sans-serif}
     .pq-cfg-bt:hover{border-color:#1A56DB;color:#1A56DB}
-    .alt-page.pq-m-expedicao>*:not(.page-header):not(.pq-barra):not(.pq-quadro):not(.pq-filtros){display:none!important}
-    .alt-page.pq-m-expedicao:not(.pq-adm)>.pq-filtros{display:none!important}
+    .alt-page.pq-m-expedicao>*:not(.page-header):not(.pq-barra):not(.pq-quadro){display:none!important}
     .alt-page.pq-m-lista>.pq-quadro{display:none!important}
     .alt-page.pq-m-expedicao>.pq-quadro{height:calc(100vh - var(--pq-topo,200px));min-height:320px;margin-bottom:0}
     .alt-page.pq-m-expedicao .pq-col{min-height:0}.alt-page.pq-m-expedicao .pq-lista{max-height:none;min-height:0}
@@ -5800,16 +5799,18 @@ function _pqNoQuadro(p,hoje){
   return true;
 }
 async function _pqCarregarRede(hoje,d2){
+  // expedicao_sem_filtros (pacote expedicao_sem_filtros): Expedição = pedidos criados hoje + abertos de dias anteriores, sem filtros (a barra fica só na Lista)
   if(_pqCarregando){_pqDeNovo=true;return;}   // filtro mudou durante a carga: busca de novo no fim
   _pqCarregando=true;_pqDeNovo=false;
   try{
-    const lojaId=document.getElementById('fp-loja')?.value,entId=document.getElementById('fp-entregador')?.value,redeId=document.getElementById('fp-rede')?.value;
-    let qs=`?select=id,numero,numero_loja,cliente,cliente_nome,status,status_detalhado,created_at,finalizado_em,updated_at,valor,origem,loja_id,motoboy_id,entregador_id&created_at=gte.${d2}T00:00:00&order=created_at.asc`;
-    if(lojaId)qs+=`&loja_id=eq.${lojaId}`;
-    else if(redeId){const ids=(Array.isArray(_fpLojas)?_fpLojas:[]).filter(l=>l.rede_credito_id===redeId).map(l=>l.id);qs+=`&loja_id=in.(${ids.length?ids.join(','):'00000000-0000-0000-0000-000000000000'})`;}
+    // criados hoje + abertos de dias anteriores (ADM/suporte: uma consulta com or; franqueado: a função do banco só filtra por data,
+    // então lê 30 dias por criação e o painel separa os abertos)
+    const sel='?select=id,numero,numero_loja,cliente,cliente_nome,status,status_detalhado,created_at,finalizado_em,updated_at,valor,origem,loja_id,motoboy_id,entregador_id';
+    const d30=new Date(Date.now()-30*864e5).toISOString().slice(0,10);
+    const qs=currentPerfil==='franqueado'?`${sel}&created_at=gte.${d30}T00:00:00&order=created_at.asc`:`${sel}&or=(created_at.gte.${hoje}T00:00:00,status.not.in.(finalizado,cancelado))&order=created_at.asc`;
     const r=await _dbTodasLinhas('pedidos',qs,1000);
-    let arr=(Array.isArray(r)?r:[]).filter(p=>_pqNoQuadro(p,hoje));
-    if(entId)arr=arr.filter(p=>(p.motoboy_id||p.entregador_id)===entId);
+    const aberto=p=>!['finalizado','cancelado'].includes(getStatusKey(p));
+    const arr=(Array.isArray(r)?r:[]).filter(p=>aberto(p)||(String(p.created_at||'').slice(0,10)>=hoje&&_pqNoQuadro(p,hoje)));
     _pqPedidos=arr;_pqNaoLidas={};
     _pqRender();
   }finally{_pqCarregando=false;}
