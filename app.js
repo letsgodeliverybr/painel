@@ -216,8 +216,9 @@ const NAV_ITEMS_SUPORTE=[{id:'mapa',icon:'map',label:'Mapa Ao Vivo'},{id:'pedido
 // Franqueado v1 (2026-12-15): só leitura, só a própria franquia (trava no banco)
 // Franqueado (2026-12-15, pacote 10): menu = clone do ADM (mesmos nomes, ícones e ordem; id com prefixo fq-).
 // Ligadas (dados só da cidade): _FQ_LIGADAS; bloqueadas (exclusivas da matriz): _FQ_BLOQUEADAS; o resto abre com aviso "Ainda não liberado".
-const _FQ_LIGADAS=['ceo','pedidos','metricas','cadastros','saque-rapido','auditoria'];
-const _FQ_BLOQUEADAS=['cac','creditos','configuracao'];
+// franqueado 25: +6 telas ligadas (só leitura, só a franquia); Preço Dinâmico e os 2 disparos passam a ter cadeado (só o ADM)
+const _FQ_LIGADAS=['ceo','pedidos','metricas','cadastros','saque-rapido','auditoria','cobranca-pagamento','financeiro','ranking','vagas','agendamento','logs'];
+const _FQ_BLOQUEADAS=['cac','creditos','configuracao','preco-dinamico','whatsapp','disparar-notificacoes'];
 const NAV_ITEMS_FRANQUEADO=NAV_ITEMS_ADM.map(i=>({...i,id:'fq-'+i.id,bloqueado:_FQ_BLOQUEADAS.includes(i.id)}));
 const _FQ_TELAS=[...NAV_ITEMS_FRANQUEADO.map(i=>i.id),'fq-mapa','fq-lojas','fq-entregadores'];
 // links do ADM (botão do mapa, logo, atalhos) caem na tela equivalente do franqueado
@@ -2456,7 +2457,7 @@ async function _franquiaFiltroMontar(){
   if(!_franquiasLista.length){if(antigo)antigo.remove();_franquiaFiltro='';return;}   // banco sem franquias: nada aparece
   if(_franquiaFiltro&&!_franquiasLista.some(x=>x.id===_franquiaFiltro))_franquiaFiltro='';
   const sel=antigo||document.createElement('select');sel.id='franquia-filtro';sel.title='Filtro por franquia (só leitura das listas)';
-  sel.innerHTML='<option value="">Todas as franquias</option>'+_franquiasLista.map(x=>`<option value="${x.id}">${_escHtml(x.matriz?`Matriz - ${x.cidade}`:x.nome)}</option>`).join('');
+  sel.innerHTML='<option value="">Todas as franquias</option>'+_franquiasLista.map(x=>`<option value="${x.id}">${_escHtml(String(x.cidade||x.nome||'').trim())}</option>`).join('');
   sel.value=_franquiaFiltro;_franquiaFiltroEstilo(sel);
   sel.onchange=async()=>{_franquiaFiltro=sel.value;try{localStorage.setItem('lg_franquia_filtro',_franquiaFiltro);}catch{}
     _franquiaFiltroEstilo(sel);if(_franquiaFiltro)await _franquiaIdsCarregar();goTab(_navAtivo);};
@@ -2476,7 +2477,7 @@ const _fqR=v=>'R$ '+(+v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maxi
 const _fqN=v=>(+v||0).toLocaleString('pt-BR');
 const _fqErro=(el,r)=>{if(el)el.innerHTML=`<div style="padding:24px;color:#ef4444;font-size:13px">${_escHtml(r.error||'Erro')}</div>`;};
 const _fqCab=(ic,tit,extra='')=>`<div class="page-header" style="flex-wrap:wrap;gap:10px"><div><div class="page-title">${_icone(ic,22)} ${tit}</div>
-  <div style="font-size:12px;color:var(--text3);margin-top:2px">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')} · Somente leitura</div></div>${extra}</div>`;
+  <div style="font-size:12px;color:var(--text3);margin-top:2px">${_escHtml(_fqFranquia?String(_fqFranquia.cidade||_fqFranquia.nome||''):'')} · Somente leitura</div></div>${extra}</div>`;
 // barras simples (sem biblioteca): [{rotulo, valor, dica}]
 function _fqBarras(itens,cor='var(--accent)'){
   const max=Math.max(1,...itens.map(i=>+i.valor||0));
@@ -2607,7 +2608,7 @@ async function _fqRender(tela){
   if(_FQ_FASE1[tela])return _FQ_FASE1[tela]();
   const tit={pedidos:['package','Pedidos'],lojas:['folder-open','Cadastros'],entregadores:['folder-open','Cadastros']}[tela];
   body.innerHTML=`<div class="alt-page"><div class="page-header"><div class="page-title">${_icone(tit[0],22)} ${tit[1]}</div>
-    <div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')} · ${tela==='lojas'?'Somente leitura':'Ações ficam registradas no log'}</div></div>
+    <div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?String(_fqFranquia.cidade||_fqFranquia.nome||''):'')} · ${tela==='lojas'?'Somente leitura':'Ações ficam registradas no log'}</div></div>
     ${tela==='pedidos'?'':_fqCadAbas(tela==='lojas'?'estabelecimentos':'entregadores')}<div id="fq-filtros"></div><div class="card"><div id="fq-lista"><div style="padding:32px;text-align:center;color:var(--text3)">Carregando...</div></div></div></div>`;
   if(tela==='pedidos')return _fqPedidos();
   const r=await _odRpc(tela==='lojas'?'franqueado_lojas':'franqueado_entregadores',{});
@@ -2758,7 +2759,9 @@ async function _fqEntSalvar(){
 // O código das telas é o do ADM; para o franqueado só a FONTE DOS DADOS muda (funções franqueado_* do banco, só a cidade
 // dele) e as AÇÕES vão para as funções do 08. Tudo o que grava sem função própria fica "não liberado" ou bloqueado.
 let _fqSnap=null,_fqMapaPrimeira=false;
-function _fqCabFranquia(){return`<div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?`${_fqFranquia.nome} · ${_fqFranquia.cidade} - ${_fqFranquia.uf}`:'')}</div>`;}
+// franquia_so_cidade (pacote suporte_para_franqueado_matriz)
+// rótulo de franquia na tela: só o nome da cidade (o nome cadastrado fica no banco; ids não mudam)
+function _fqCabFranquia(){return`<div style="font-size:12px;color:var(--text3)">${_escHtml(_fqFranquia?String(_fqFranquia.cidade||_fqFranquia.nome||''):'')}</div>`;}
 // franqueado 13 — Desempenho do ADM para o franqueado (só a cidade; função franqueado_desempenho_dados do banco)
 const _FQ13_TIPOS={pedidos_finalizados_por_mes:'pedidos_mes',lojas_novas_por_mes:'lojas_novas',motoboys_novos_por_mes:'motoboys_novos',
   pedidos_finalizados_por_categoria:'pedidos_categoria',lojas_por_categoria:'lojas_categoria'};
@@ -2848,6 +2851,7 @@ async function _fqDbGet(table,qs){
   return[];   // o resto das tabelas: o franqueado não lê direto (trava do 03)
 }
 function _fqRpcLocal(fn,args){
+  const _v25=_fq25Rpc(fn,args);if(_v25!==undefined)return _v25;   // franqueado 25
   const _v13=_fq13Rpc(fn,args);if(_v13!==undefined)return _v13;
   const _v18=_fq18Rpc(fn,args);if(_v18!==undefined)return _v18;   // franqueado 18
   if(fn==='redes_listar'&&_navAtivo==='fq-pedidos')return _fq12Get('franqueado_pedidos_dados',{p_tipo:'redes'}).then(a=>Array.isArray(a)?a:[]);   // franqueado 16
@@ -2887,6 +2891,69 @@ function _fqSrBloquear(){
   document.querySelectorAll('#app-body [onclick*="_aprovarSaquesRapidosSelecionados"],#app-body [onclick*="recusarSaqueRapido"],#app-body [onclick*="_srEditarCaixaToggle"],#app-body .sr-cb,#app-body #sr-sel-all').forEach(b=>{
     b.style.opacity='.45';b.style.cursor='not-allowed';b.title='Bloqueado para a franquia';if(b.tagName==='INPUT')b.disabled=true;});
 }
+// franqueado 25 — telas liberadas (pacote suporte_para_franqueado_matriz)
+// Leituras das 6 telas → franqueado_telas_ler (o banco aplica o recorte da franquia; o painel só traduz a URL do ADM).
+const _FQ25_TELAS=['fq-cobranca-pagamento','fq-financeiro','fq-ranking','fq-vagas','fq-agendamento','fq-logs'];
+const _FQ25_TABELAS=['pedidos','lojas','entregadores','cobrancas_lojas','creditos_lojas','vagas_motoboy_fixo','clas','clas_lojas','clas_entregadores','saques','creditos_entregadores','ranking_semanas','tabelas_preco','tabelas_preco_faixas','feriados_importantes','feriados_bonus','configuracoes','agenda_bases','agenda_config','usuarios_painel','logs_acoes','contas_pagar','saque_rapido_retornos'];
+function _fq25Tela(){return currentPerfil==='franqueado'&&_FQ25_TELAS.includes(_navAtivo);}
+function _fq25Log(tela){_fqRpc('franqueado_registrar_tela',{p_tela:tela}).catch(()=>{});}
+function _fq25Aviso(){showNotif('🔒 Só O ADM','Nesta tela a franquia só consulta: alterar, aprovar e gerar continuam com o ADM.','var(--yellow)');}
+// "?a=eq.1&b=in.(x,y)&or=(c.gt.0,d.eq.z)&order=e.desc&limit=10&offset=20" → {w,ou,ordem,limite,pular}
+function _fq25Cond(col,expr){
+  let neg=false;if(expr.startsWith('not.')){neg=true;expr=expr.slice(4);}
+  const i=expr.indexOf('.');if(i<0)return null;const op=expr.slice(0,i),val=expr.slice(i+1);
+  if(op==='in'){if(neg)return null;const m=val.match(/^\((.*)\)$/);return m?[col,'in',m[1]===''?[]:m[1].split(',').map(x=>x.replace(/^"|"$/g,''))]:null;}
+  if(op==='is')return[col,neg?'notis':'is',val];
+  if(neg)return op==='eq'?[col,'neq',val]:null;
+  return['eq','neq','gt','gte','lt','lte'].includes(op)?[col,op,val]:null;
+}
+function _fq25Filtro(qs){
+  const f={w:[],ou:[],ordem:[]};
+  for(const parte of String(qs||'').replace(/^\?/,'').split('&')){
+    if(!parte)continue;const k=decodeURIComponent(parte.slice(0,parte.indexOf('=')<0?parte.length:parte.indexOf('='))),v=decodeURIComponent(parte.slice(parte.indexOf('=')+1));
+    if(k==='select'||parte.indexOf('=')<0)continue;
+    if(k==='limit'){f.limite=parseInt(v)||undefined;continue;}
+    if(k==='offset'){f.pular=parseInt(v)||0;continue;}
+    if(k==='order'){v.split(',').forEach(o=>{const[c,d]=o.split('.');if(c)f.ordem.push([c,d==='desc'?'desc':'asc']);});continue;}
+    if(k==='or'){const m=v.match(/^\((.*)\)$/);if(!m)return null;
+      const itens=[];let prof=0,ini=0;for(let i=0;i<m[1].length;i++){const ch=m[1][i];if(ch==='(')prof++;else if(ch===')')prof--;else if(ch===','&&prof===0){itens.push(m[1].slice(ini,i));ini=i+1;}}itens.push(m[1].slice(ini));
+      for(const it of itens){const j=it.indexOf('.');const c=j<0?null:_fq25Cond(it.slice(0,j),it.slice(j+1));if(!c)return null;f.ou.push(c);}continue;}
+    const c=_fq25Cond(k,v);if(!c)return null;f.w.push(c);
+  }
+  return f;
+}
+async function _fq25Db(table,method,body,filters){
+  if(!_fq25Tela())return undefined;
+  if(String(method||'GET').toUpperCase()!=='GET'){_fq25Aviso();_fq25Log('acao-'+_navAtivo.slice(3));return[];}
+  if(!_FQ25_TABELAS.includes(table))return[];
+  const f=_fq25Filtro(filters);if(!f){console.warn('[franqueado 25] filtro não traduzido:',table,filters);return[];}
+  const a=await _fq12Get('franqueado_telas_ler',{p_tabela:table,p_filtro:f});
+  return Array.isArray(a)?a:[];
+}
+// funções do ADM usadas por essas telas: leitura pela versão da franquia; ação = aviso; Sorteios (Matriz) = vazio
+const _FQ25_RPC_LER=['fatura_conferir','pagamento_motoboy_conferir','faturamento_pedidos_pagos_credito','faturamento_diarias_pendentes','vagas_entregas_resumo','agenda_admin_resumo','agenda_lojas_excluidas_listar'];
+const _FQ25_RPC_ACAO=['fatura_gerar','pagamento_motoboy_gerar','agenda_alerta_resolver','agenda_chegada_bloquear','agenda_loja_excluir','agenda_loja_reincluir','vaga_ajustar','creditar_recarga_loja','aprovar_retorno_saque_rapido'];
+async function _fq25RpcLer(fn,args){const r=await _fqRpc('franqueado_telas_rpc',{p_fn:fn,p_args:args||{}});if(!r.ok){showNotif('Não Foi Possível Carregar',r.error,'var(--red)');return null;}return r.data;}
+function _fq25Rpc(fn,args){
+  if(!_fq25Tela())return undefined;
+  if(_FQ25_RPC_LER.includes(fn))return _fq25RpcLer(fn,args).then(d=>d==null?[]:d);
+  if(_FQ25_RPC_ACAO.includes(fn)){_fq25Aviso();return Promise.resolve({ok:false,msg:'Só o ADM.'});}
+  if(/^sorteio_/.test(fn))return Promise.resolve(null);
+  return undefined;
+}
+function _fq25Instalar(){
+  const g=window,fq=()=>currentPerfil==='franqueado';
+  // _rpcRede chama o servidor direto (fetch): nas 6 telas, conferências pela versão da franquia e ações viram aviso
+  const ro=g._rpcRede;
+  if(typeof ro==='function'){g._rpcRede=async function(fn,args){
+    if(!fq()||!_fq25Tela())return ro.apply(this,arguments);
+    if(_FQ25_RPC_LER.includes(fn)){const r=await _fqRpc('franqueado_telas_rpc',{p_fn:fn,p_args:args||{}});return r.ok?{ok:true,data:r.data}:{ok:false,msg:r.error};}
+    _fq25Aviso();return{ok:false,msg:'Só o ADM.'};
+  };g._rpcRede._fqOrig=ro;}
+  // ações que chamam o servidor direto (fetch) ou abrem WhatsApp: aviso, nada sai do navegador
+  ['_aprovarRetornoSaqueRapido','_agFeriadoDel','_enviarFaturaHistorico','_agConfigSalvar'].forEach(n=>{const o=g[n];if(typeof o!=='function')return;
+    g[n]=function(...a){if(fq()&&_fq25Tela()){_fq25Aviso();return;}return o.apply(this,a);};g[n]._fqOrig=o;});
+}
 // ---- instalação: as funções do ADM ganham o desvio do franqueado (para os outros perfis nada muda) ----
 function _fqInstalarClone(){
   const g=window,fq=()=>currentPerfil==='franqueado';
@@ -2915,7 +2982,7 @@ function _fqInstalarClone(){
   embrulhar('_getFaixasCobranca',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_cobranca_id?_fqFaixasTabela(l.tabela_cobranca_id):_faixasCobranca;});
   embrulhar('_carregarOfertasAguardando',async()=>{});
   embrulhar('_buscarEscalaLetsGo',()=>_fq13Escala());
-  embrulhar('db',async(table,method='GET',body,filters)=>{const _v12=await _fq12Db(table,method,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Db(table,method,body,filters);if(_v11!==undefined)return _v11;if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
+  embrulhar('db',async(table,method='GET',body,filters)=>{const _v25=await _fq25Db(table,method,body,filters);if(_v25!==undefined)return _v25;const _v12=await _fq12Db(table,method,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Db(table,method,body,filters);if(_v11!==undefined)return _v11;if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
   embrulhar('dbPatch',async(table,body,filters)=>{const _v12=await _fq12Patch(table,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Patch(table,body,filters);if(_v11!==undefined)return _v11;console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
   const rpcOrig=g.dbRpc;if(typeof rpcOrig==='function'){g.dbRpc=async function(fn,args){if(fq()){const v=_fqRpcLocal(fn,args);if(v!==undefined)return v;}return rpcOrig.apply(this,arguments);};g.dbRpc._fqOrig=rpcOrig;}
   embrulhar('renderMapaPage',function(){_fqMapaPrimeira=true;_fqSnap=null;return g.renderMapaPage._fqOrig.apply(this,arguments);});
@@ -2924,6 +2991,7 @@ function _fqInstalarClone(){
   const goOrig=g.goTab;g.goTab=function(...a){const r=goOrig.apply(this,a);if(fq())_fq17Topo();return r;};g.goTab._fqOrig=goOrig;
 }
 _fqInstalarClone();
+_fq25Instalar();   // franqueado 25
 
 // franqueado 11 — Criar Entrega, Chat e Editar Pedido do ADM para o franqueado (só a cidade dele; funções franqueado_* do banco)
 // franqueado 12 — Cadastros do ADM para o franqueado (só a cidade dele; funções franqueado_cad_* e franqueado_loja_* do banco)
@@ -3052,7 +3120,7 @@ function _fq16Instalar(){
   const g=window,fq=()=>currentPerfil==='franqueado';
   const orig=g._dbTodasLinhas;if(typeof orig!=='function')return;
   g._dbTodasLinhas=async function(table,filtro,...r){
-    if(!fq()||!['pedidos','creditos_lojas','contas_pagar','creditos_entregadores'].includes(table))return orig.call(this,table,filtro,...r);
+    if(!fq()||_fq25Tela()||!['pedidos','creditos_lojas','contas_pagar','creditos_entregadores'].includes(table))return orig.call(this,table,filtro,...r);   // franqueado 25: nas 6 telas vai pelo db()
     const a=await _fq12Get('franqueado_pedidos_dados',{p_tipo:table,p_filtro:_fq16Filtro(table,filtro)});
     return Array.isArray(a)?a:[];
   };g._dbTodasLinhas._fqOrig=orig._fqOrig||orig;
@@ -6679,7 +6747,7 @@ function goTab(id){
   clearInterval(_chatPollInterval);
   document.querySelectorAll('.tab-btn').forEach(el=>el.classList.remove('active'));
   const tb=document.getElementById('tab-'+id);if(tb)tb.classList.add('active');
-  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':renderPedidosPage,'fq-lojas':()=>renderCadastrosPage('estabelecimentos'),'fq-entregadores':()=>renderCadastrosPage('entregadores'),'fq-mapa':renderMapaPage,'fq-cadastros':()=>renderCadastrosPage(),'fq-saque-rapido':renderSaqueRapidoPage,...Object.fromEntries(NAV_ITEMS_ADM.filter(i=>!_FQ_LIGADAS.includes(i.id)).map(i=>['fq-'+i.id,()=>_fqPagina(i.id)])),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':renderMetricasPage,'fq-auditoria':()=>_fqRender('auditoria')};
+  const pages={'ceo':renderCeoPage,'mapa':renderMapaPage,'cac':renderCacPage,'loja-inicio':renderLojaInicioPage,'loja-clientes':renderLojaClientesPage,...Object.fromEntries(NAV_ITEMS_LOJA_RODAPE.flatMap(i=>i.submenu||[]).filter(x=>x.id!=='logout').map(x=>[x.id,()=>_renderLojaEmBrevePage(x.id==='loja-minha-conta'?'user':'settings',x.label,x.id==='loja-minha-conta'?'Aqui Você Vai Poder Ver Os Dados Da Sua Conta E Trocar Sua Senha.':'Essa Seção Das Configurações Da Loja Ainda Está Sendo Construída.')])),'loja-config-perfil':renderLojaPerfilPage,'loja-config-horarios':renderLojaHorariosPage,'pedidos':renderPedidosPage,'cadastros':renderCadastrosPage,'cobranca-pagamento':renderTabelasPrecoPage,'preco-dinamico':renderPrecoDinamicoPage,'relatorios':renderRelatoriosPage,'logs':renderLogsPage,'financeiro':renderFinanceiroPage,'creditos':renderCreditosPage,'saque-rapido':renderSaqueRapidoPage,'ranking':renderRankingPage,'vagas':renderVagasPage,'agendamento':renderAgendamentoPage,'whatsapp':renderWhatsappPage,'disparar-notificacoes':renderDisparoNotificacoesPage,'configuracao':renderConfiguracaoPage,'novo-pedido':renderNovoPedidoPage,'auditoria':renderAuditoriaPage,'meu-cardapio':renderMeuCardapioPage,'faturas':renderFaturasLojaPage,'metricas':renderMetricasPage,'fq-pedidos':renderPedidosPage,'fq-lojas':()=>renderCadastrosPage('estabelecimentos'),'fq-entregadores':()=>renderCadastrosPage('entregadores'),'fq-mapa':renderMapaPage,'fq-cadastros':()=>renderCadastrosPage(),'fq-saque-rapido':renderSaqueRapidoPage,...Object.fromEntries(NAV_ITEMS_ADM.filter(i=>!_FQ_LIGADAS.includes(i.id)).map(i=>['fq-'+i.id,()=>_fqPagina(i.id)])),'fq-ceo':()=>_fqRender('ceo'),'fq-metricas':renderMetricasPage,'fq-auditoria':()=>_fqRender('auditoria'),'fq-cobranca-pagamento':()=>{_fq25Log('cobranca-pagamento');return renderTabelasPrecoPage();},'fq-financeiro':()=>{_fq25Log('financeiro');return renderFinanceiroPage();},'fq-ranking':()=>{_fq25Log('ranking');return renderRankingPage();},'fq-vagas':()=>{_fq25Log('vagas');return renderVagasPage();},'fq-agendamento':()=>{_fq25Log('agendamento');return renderAgendamentoPage();},'fq-logs':()=>{_fq25Log('logs');return renderLogsPage();}};
   if(pages[id])pages[id]();
   _mdIniciar();_mdWallet();setTimeout(_mdBotaoPainel,0);
 }
@@ -18468,10 +18536,11 @@ const _agBtn=(txt,onclick,cor='var(--accent)')=>`<button onclick="${onclick}" st
 const _agInp=(id,val,tipo='number',w='110px',extra='')=>`<input type="${tipo}" id="${id}" value="${_agAttr(val??'')}" ${extra} style="width:${w};padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-weight:600;background:var(--surface);color:var(--text);font-family:Inter,sans-serif"/>`;
 
 async function renderAgendamentoPage(aba){
-  if(currentPerfil!=='adm')return;
+  if(currentPerfil!=='adm'&&currentPerfil!=='franqueado')return;   // franqueado 25: só leitura
+  if(currentPerfil==='franqueado'&&['config','bases','historico'].includes(aba||_agAba))aba='auditoria';
   _agAba=aba||_agAba||'auditoria';
   _agMapa?.remove();_agMapa=null;_agChegMapa?.remove();_agChegMapa=null;
-  const abas=[{id:'auditoria',icon:'search',label:'Pagamentos E Auditoria'},{id:'chegadas',icon:'map-pin',label:'Chegadas'},{id:'config',icon:'settings',label:'Vagas E Bônus'},{id:'bases',icon:'map',label:'Bases'},{id:'feriados',icon:'calendar-days',label:'Feriados'},{id:'historico',icon:'history',label:'Histórico'}];
+  const abas=[{id:'auditoria',icon:'search',label:'Pagamentos E Auditoria'},{id:'chegadas',icon:'map-pin',label:'Chegadas'},{id:'config',icon:'settings',label:'Vagas E Bônus'},{id:'bases',icon:'map',label:'Bases'},{id:'feriados',icon:'calendar-days',label:'Feriados'},{id:'historico',icon:'history',label:'Histórico'}].filter(a=>currentPerfil!=='franqueado'||!['config','bases','historico'].includes(a.id));
   document.getElementById('app-body').innerHTML=`<div class="alt-page">
     <div class="page-header"><div class="page-title">${_icone('calendar',22)} Agendamento</div></div>
     <div style="display:flex;gap:0;margin-bottom:20px;border-bottom:1px solid var(--border);overflow-x:auto;flex-wrap:nowrap">
