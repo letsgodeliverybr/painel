@@ -2398,6 +2398,7 @@ function _encerrarSessaoExpirada(motivo){
 
 async function db(table,method='GET',body=null,filters='',tokenOverride){
   const url=`${SB_URL}/rest/v1/${table}${_franquiaFiltroUrl(table,method,filters)}`;
+  if(table==='lojas'&&method!=='GET')_lojasLidasEm=0; // painel_velocidade: lojas mudaram, relê no Mapa
   const h={'apikey':SB_KEY,'Authorization':await _authHeader(tokenOverride),'Content-Type':'application/json'};
   if(method==='POST'||method==='PATCH')h['Prefer']='return=representation';
   try{
@@ -7509,34 +7510,53 @@ async function _carregarOfertasAguardando(){
   _ofertasAguardandoPorEntregador=m;
 }
 
-async function atualizarTudo(){
+// painel_velocidade painel (pacote painel_velocidade)
+// Antes: ~8 consultas uma depois da outra a cada 5 s (e de novo a cada mudança de pedido, inclusive em paralelo).
+// Agora: as que não dependem umas das outras saem juntas; chamadas que chegam enquanto uma roda viram UMA
+// nova rodada logo depois (quem espera recebe dados lidos depois do seu pedido); lojas ficam 60 s em memória
+// (mesma franquia/loja/perfil) e são lidas de novo na hora quando o painel grava em lojas.
+let _atPromessa=null,_atPendente=null,_lojasLidasEm=0,_lojasChave='';
+function _lojasCacheChave(){return `${currentPerfil}|${currentUser?.id||''}|${_lojaFiltroId()}|${_franquiaFiltro||''}`;}
+function atualizarTudo(){
+  if(!_atPromessa){_atPromessa=_atualizarTudoInterno().finally(()=>{_atPromessa=null;});return _atPromessa;}
+  if(!_atPendente)_atPendente=_atPromessa.catch(()=>{}).then(()=>{_atPendente=null;return atualizarTudo();});
+  return _atPendente;
+}
+async function _atualizarTudoInterno(){
   const _lf=_lojaFiltro();
-  allPedidos=await db('pedidos','GET',null,`?order=created_at.desc&limit=200&status=not.in.(cancelado,finalizado)&status_detalhado=not.in.(cancelado,finalizado)${_lf}`);
-  _aplicarLockStatus(allPedidos);
-  // Sem filtro de loja de propósito — ver comentário na declaração de _pedidosAtivosGlobal.
-  _pedidosAtivosGlobal=await db('pedidos','GET',null,'?select=id,motoboy_id,entregador_id,status,status_detalhado&status=in.(aceito,no_local,chegou_no_local,chegou_local,em_rota,chegou_destino,retornando)');
-  // disponivel=true sozinho não basta mais: entregador com entrega ATIVA
-  // continua precisando aparecer no mapa mesmo com disponivel=false (ex:
-  // desligamento suave por bateria baixa durante entrega em andamento, ver
-  // lets_go_entregador TrackingService._forcarOfflinePorBateria 2026-09-08
-  // — mas esse gap já existia antes disso também, via toggle manual de
-  // admin em Cadastros>Entregadores sem checagem de pedido ativo). Junta
-  // disponivel=true COM quem tem pedido ativo agora, via id in.(...).
-  if(currentPerfil==='loja'){const _oc=await _dbRpcDetalhe('loja_entregadores_ocupados',{});_ocupadosOutrasLojas=new Set(_oc.ok&&Array.isArray(_oc.data)?_oc.data:[]);}else _ocupadosOutrasLojas=new Set();
+  const _hj=_dataHojeBrasilia(),_hjIni=`${_hj}T00:00:00`,_hjFim=`${_hj}T23:59:59.999`;
+  const _chv=_lojasCacheChave(),_lerLojas=_chv!==_lojasChave||Date.now()-_lojasLidasEm>60000||!Array.isArray(allLojas)||!allLojas.length;
+  const [_ped,_ativos,_oc,_lojas,_fp,_fc,_fin,_canc]=await Promise.all([
+    db('pedidos','GET',null,`?order=created_at.desc&limit=200&status=not.in.(cancelado,finalizado)&status_detalhado=not.in.(cancelado,finalizado)${_lf}`),
+    // Sem filtro de loja de propósito — ver comentário na declaração de _pedidosAtivosGlobal.
+    db('pedidos','GET',null,'?select=id,motoboy_id,entregador_id,status,status_detalhado&status=in.(aceito,no_local,chegou_no_local,chegou_local,em_rota,chegou_destino,retornando)'),
+    currentPerfil==='loja'?_dbRpcDetalhe('loja_entregadores_ocupados',{}):null,
+    _lerLojas?db('lojas','GET',null,`?ativo=eq.true${_lojaFiltroId()}`):null,
+    !_faixasPagamento.length?db('tabelas_preco_faixas','GET',null,`?tabela_id=eq.${TABELA_PAGAMENTO_ID}&order=km_ate.asc`):null,
+    !_faixasCobranca.length?db('tabelas_preco_faixas','GET',null,`?tabela_id=eq.${TABELA_COBRANCA_ID}&order=km_ate.asc`):null,
+    db('pedidos','GET',null,`?select=status,status_detalhado&finalizado_em=gte.${_hjIni}&finalizado_em=lte.${_hjFim}&status=eq.finalizado${_lf}`),
+    db('pedidos','GET',null,`?select=status,status_detalhado&created_at=gte.${_hjIni}&created_at=lte.${_hjFim}&status=eq.cancelado${_lf}`),
+    _carregarOfertasAguardando()]);
+  allPedidos=_ped;_aplicarLockStatus(allPedidos);
+  _pedidosAtivosGlobal=_ativos;
+  _ocupadosOutrasLojas=currentPerfil==='loja'?new Set(_oc&&_oc.ok&&Array.isArray(_oc.data)?_oc.data:[]):new Set();
+  if(_lerLojas){allLojas=_lojas;if(Array.isArray(_lojas)&&_lojas.length){_lojasLidasEm=Date.now();_lojasChave=_chv;}else _lojasLidasEm=0;}
+  if(_fp)_faixasPagamento=_fp;
+  if(_fc)_faixasCobranca=_fc;
+  const _contHoje=[_fin,_canc];
   const _idsEntregadoresAtivos=[...new Set([..._pedidosAtivosGlobal.map(p=>p.motoboy_id||p.entregador_id).filter(Boolean),...(currentPerfil==='loja'?_ocupadosOutrasLojas:[])])];
   const _qsMotoboys=_idsEntregadoresAtivos.length
     ?`?or=(disponivel.eq.true,id.in.(${_idsEntregadoresAtivos.join(',')}))&select=id,nome,telefone,${currentPerfil==='suporte'?'':'cpf,'}disponivel,status,lat,lng${_batVer()?',bateria,bateria_em':''}`
     :`?disponivel=eq.true&select=id,nome,telefone,${currentPerfil==='suporte'?'':'cpf,'}disponivel,status,lat,lng${_batVer()?',bateria,bateria_em':''}`; // 2026-11-12: suporte não carrega CPF
-  allMotoboys=await db('entregadores','GET',null,_qsMotoboys);
-  await _carregarOfertasAguardando();
-  allLojas=await db('lojas','GET',null,`?ativo=eq.true${_lojaFiltroId()}`);
+  const _antesAuto=(allPedidos||[]).map(p=>p.id+':'+p.status).join();
+  const [_mot]=await Promise.all([db('entregadores','GET',null,_qsMotoboys),_fdCarregar(),processarAutoPronto()]);
+  allMotoboys=_mot;
   if(currentPerfil==='loja')_atualizarBtnCriarEntrega();
-  await _fdCarregar();
-  if(!_faixasPagamento.length) _faixasPagamento=await db('tabelas_preco_faixas','GET',null,`?tabela_id=eq.${TABELA_PAGAMENTO_ID}&order=km_ate.asc`);
-  if(!_faixasCobranca.length) _faixasCobranca=await db('tabelas_preco_faixas','GET',null,`?tabela_id=eq.${TABELA_COBRANCA_ID}&order=km_ate.asc`);
-  await processarAutoPronto();
-  allPedidos=await db('pedidos','GET',null,`?order=created_at.desc&limit=200&status=not.in.(cancelado,finalizado)&status_detalhado=not.in.(cancelado,finalizado)${_lf}`);
-  _aplicarLockStatus(allPedidos);
+  // Só relê os pedidos abertos se o Pronto automático mudou algum (antes relia sempre).
+  if((allPedidos||[]).map(p=>p.id+':'+p.status).join()!==_antesAuto){
+    allPedidos=await db('pedidos','GET',null,`?order=created_at.desc&limit=200&status=not.in.(cancelado,finalizado)&status_detalhado=not.in.(cancelado,finalizado)${_lf}`);
+    _aplicarLockStatus(allPedidos);
+  }
   verificarNovosProtos(allPedidos);
   _alertarPedidosApp(allPedidos);
   const online=allMotoboys.filter(e=>e.disponivel||e.status==='ocupado').length;
@@ -7553,9 +7573,7 @@ async function atualizarTudo(){
   // data da fatura, do fechamento diário e do repasse: agendado criado em outro
   // dia entra no dia em que terminou. Cancelados Hoje continua pela criação.
   // Só exibição.
-  const [_finHoje,_cancHoje]=await Promise.all([
-    db('pedidos','GET',null,`?select=status,status_detalhado&finalizado_em=gte.${_ini}&finalizado_em=lte.${_fim}&status=eq.finalizado${_lf}`),
-    db('pedidos','GET',null,`?select=status,status_detalhado&created_at=gte.${_ini}&created_at=lte.${_fim}&status=eq.cancelado${_lf}`)]);
+  const [_finHoje,_cancHoje]=_contHoje;
   const finalizadosHoje=(Array.isArray(_finHoje)?_finHoje:[]).filter(p=>getStatusKey(p)==='finalizado').length;
   const canceladosHoje=(Array.isArray(_cancHoje)?_cancHoje:[]).filter(p=>getStatusKey(p)==='cancelado').length;
   const setVal=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
