@@ -2729,7 +2729,7 @@ function _fqBotoesEntregador(e){
   const b=(txt,fn,cor)=>`<button onclick="${fn}" style="padding:7px 12px;border:none;border-radius:7px;background:${cor};color:#fff;font-size:12px;font-weight:700;cursor:pointer">${txt}</button>`;
   return `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${!e.aprovado&&e.status!=='bloqueado'?b('Aprovar',`_fqEntAprovar('${e.id}')`,'#22c55e'):''}
     ${e.status_cadastro!=='reprovado'?b('Reprovar',`_fqEntReprovar('${e.id}')`,'#ef4444'):''}${b('Editar Cadastro','_fqEntEditar()','#1A56DB')}</div>
-    <div style="font-size:11px;color:var(--text3);margin-top:6px">CPF, Pix, banco, e-mail, senha e bloqueio: só a matriz altera.</div>`;
+    <div style="font-size:11px;color:var(--text3);margin-top:6px">CPF, Pix, banco, e-mail e senha: só a matriz altera.</div>`;
 }
 async function _fqEntAprovar(id){
   if(!confirm('Aprovar Este Entregador (Cadastro E Os 5 Documentos)?'))return;
@@ -2968,9 +2968,9 @@ function _fqInstalarClone(){
     recusarSaqueRapido:['pagar-saque','Recusar Saque'],_aprovarSaquesRapidosSelecionados:['pagar-saque','Pagar Saque'],_srEditarCaixaToggle:['caixa-saque','Caixa Do Saque Rápido'],
     _srSalvarCaixa:['caixa-saque','Caixa Do Saque Rápido'],
     abrirFinanceiroLoja:['wallet','Financeiro E Recarga Da Loja'],_abrirModalImportarLojas:['importar-rede','Importar Rede'],_recalcularEnderecosDadosPendentes:['recalcular-enderecos','Recalcular Endereços'],
-    abrirNovoEntregador:['cad-entregadores-acao','Novo Entregador'],_toggleDisponivelEntregador:['cad-entregadores-acao','Disponível / Offline'],_toggleStatusEntregador:['cad-entregadores-acao','Bloquear / Desbloquear'],
+    _aprovarDocumento:['cad-entregadores-acao','Aprovar Documento'],_reprovarDocumento:['cad-entregadores-acao','Reprovar Documento'],   // franqueado 20: Novo, Disponível e Bloquear liberados
     abrirModalUsuario:['cad-usuarios','Usuários'],abrirEditarUsuario:['cad-usuarios','Usuários'],abrirModalVendedor:['cad-vendedores','Vendedores']};
-  embrulhar('abrirEditarEntregador',id=>_fqAbrirEntregador(id));
+  embrulhar('abrirEditarEntregador',id=>_fq20Editar(id));   // franqueado 20: Editar Entregador do ADM
   embrulhar('_abrirDropdownCadastro',(ev,id)=>{ev?.stopPropagation?.();return _fqAbrirEntregador(id);});
   embrulhar('abrirEditarLoja',async function(...a){const r=await g.abrirEditarLoja._fqOrig.apply(this,a);document.getElementById('el-nova-senha')?.closest('.fi')?.remove();return r;});
   embrulhar('salvarEdicaoLoja',function(...a){if(document.getElementById('el-nova-senha')?.value){_fqNaoLiberado('senha-loja','Trocar Senha Da Loja');return;}return g.salvarEdicaoLoja._fqOrig.apply(this,a);});
@@ -2986,8 +2986,8 @@ function _fqInstalarClone(){
   embrulhar('_getFaixasCobranca',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_cobranca_id?_fqFaixasTabela(l.tabela_cobranca_id):_faixasCobranca;});
   embrulhar('_carregarOfertasAguardando',async()=>{});
   embrulhar('_buscarEscalaLetsGo',()=>_fq13Escala());
-  embrulhar('db',async(table,method='GET',body,filters)=>{const _v25=await _fq25Db(table,method,body,filters);if(_v25!==undefined)return _v25;const _v12=await _fq12Db(table,method,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Db(table,method,body,filters);if(_v11!==undefined)return _v11;if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
-  embrulhar('dbPatch',async(table,body,filters)=>{const _v12=await _fq12Patch(table,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Patch(table,body,filters);if(_v11!==undefined)return _v11;console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
+  embrulhar('db',async(table,method='GET',body,filters)=>{const _v25=await _fq25Db(table,method,body,filters);if(_v25!==undefined)return _v25;const _v20=await _fq20Db(table,method,body,filters);if(_v20!==undefined)return _v20;const _v12=await _fq12Db(table,method,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Db(table,method,body,filters);if(_v11!==undefined)return _v11;if(String(method).toUpperCase()!=='GET'){console.warn('[franqueado] escrita bloqueada no navegador:',method,table);return[];}return _fqDbGet(table,filters);});
+  embrulhar('dbPatch',async(table,body,filters)=>{const _v20=await _fq20Patch(table,body,filters);if(_v20!==undefined)return _v20;const _v12=await _fq12Patch(table,body,filters);if(_v12!==undefined)return _v12;const _v11=await _fq11Patch(table,body,filters);if(_v11!==undefined)return _v11;console.warn('[franqueado] escrita bloqueada no navegador: PATCH',table);return[];});
   const rpcOrig=g.dbRpc;if(typeof rpcOrig==='function'){g.dbRpc=async function(fn,args){if(fq()){const v=_fqRpcLocal(fn,args);if(v!==undefined)return v;}return rpcOrig.apply(this,arguments);};g.dbRpc._fqOrig=rpcOrig;}
   embrulhar('renderMapaPage',function(){_fqMapaPrimeira=true;_fqSnap=null;return g.renderMapaPage._fqOrig.apply(this,arguments);});
   ['_buscarSaquesRapidos','_srAplicarPeriodo','_srCarregarCaixa','renderSaqueRapidoPage'].forEach(n=>{const orig=g[n];if(typeof orig!=='function')return;
@@ -3238,6 +3238,62 @@ function _fq21Instalar(){
   emb('_copiarCodigoPix',function(){showNotif('🔒 Gerar Pix Bloqueado',_FQ21_AVISO_SEM_QR+'.','var(--yellow)');});
 }
 _fq21Instalar();
+// franqueado 20 — Cadastros > Entregadores: Disponível / Offline, Bloquear / Desbloquear, Novo Entregador e o Editar Entregador do ADM,
+// só entregadores da cidade (o banco confere em franqueado_entregador_* e grava o log franqueado_acao_entregador)
+var _fq20Ult=null;   // ficha do último Editar aberto: {id, em, p}
+function _fq20Id(qs){const v=_fq11Qs(qs,'id')||_fq11Qs(qs,'entregador_id')||'';return v.startsWith('eq.')?v.slice(3):'';}
+function _fq20Ficha(id){
+  if(_fq20Ult&&_fq20Ult.id===id&&Date.now()-_fq20Ult.em<5000)return _fq20Ult.p;
+  const p=_fqRpc('franqueado_entregador_ficha',{p_entregador:id}).then(r=>{if(!r.ok){showNotif('❌ Cadastro Indisponível',r.error,'var(--red)');return null;}return r.data;});
+  _fq20Ult={id,em:Date.now(),p};return p;
+}
+async function _fq20Db(table,method,body,filters){
+  const m=String(method||'GET').toUpperCase(),qs=String(filters||'');
+  // Editar Entregador do ADM: entregador, lista de CLAs e CLA atual vêm da mesma ficha
+  if(table==='entregadores'&&m==='GET'&&/^\?id=eq\.[0-9a-f-]{36}$/i.test(qs)){const d=await _fq20Ficha(_fq20Id(qs));return d?[d.entregador]:[];}
+  if(table==='clas'&&m==='GET'&&qs==='?order=cidade.asc'&&_fq20Ult&&Date.now()-_fq20Ult.em<5000){const d=await _fq20Ult.p;return d&&Array.isArray(d.clas)?d.clas:[];}
+  if(table==='clas_entregadores'){
+    if(m==='GET'&&/select=cla_id/.test(qs)){const id=_fq20Id(qs);const d=id?await _fq20Ficha(id):null;return d&&Array.isArray(d.cla_ids)?d.cla_ids:[];}
+    if(m==='DELETE'||m==='POST')return[];   // o CLA já foi junto no Salvar (franqueado_entregador_salvar)
+  }
+  // Novo Entregador: o CPF repetido é conferido no banco; a gravação é franqueado_entregador_criar (franquia dele)
+  if(table==='entregadores'&&m==='GET'&&/^\?cpf=eq\./.test(qs))return[];
+  if(table==='entregadores'&&m==='POST'){
+    const r=await _fqRpc('franqueado_entregador_criar',{p_user:body?.id,p_dados:{nome:body?.nome,email:body?.email,cpf:body?.cpf||'',telefone:body?.telefone||'',disponivel:!!body?.disponivel}});
+    if(!r.ok){showNotif('❌ Entregador Não Criado',r.error,'var(--red)');return[];}
+    return[r.data];
+  }
+  return undefined;
+}
+async function _fq20Patch(table,body,filters){
+  if(table!=='entregadores'||!body)return undefined;
+  const id=_fq20Id(filters);if(!id)return undefined;
+  const k=Object.keys(body).filter(x=>x!=='updated_at'),erro=(t,r)=>{showNotif(t,r.error,'var(--red)');return null;};
+  if('nome' in body){   // Salvar do Editar Entregador do ADM (e-mail, CPF, banco e Pix não vão: só leitura para o franqueado)
+    const d={...body};['email','cpf','banco','tipo_chave_pix','chave_pix','updated_at'].forEach(x=>delete d[x]);
+    const cla=document.getElementById('ee-cla');if(cla)d.cla_id=cla.value||'';
+    const r=await _fqRpc('franqueado_entregador_salvar',{p_entregador:id,p_dados:d});
+    return r.ok?[r.data]:erro('❌ Não Foi Possível Salvar',r);
+  }
+  if(k.includes('status')&&k.every(x=>['status','aprovado','disponivel'].includes(x))){   // badge Bloquear / Desbloquear
+    const r=await _fqRpc('franqueado_entregador_bloqueio',{p_entregador:id,p_bloquear:body.status==='bloqueado'});
+    return r.ok?[r.data]:erro('❌ Não Foi Possível Mudar O Status',r);
+  }
+  if(k.length===1&&k[0]==='disponivel'){   // badge Disponível / Offline
+    const r=await _fqRpc('franqueado_entregador_disponivel',{p_entregador:id,p_disponivel:!!body.disponivel});
+    return r.ok?[r.data]:erro('❌ Não Foi Possível Mudar A Disponibilidade',r);
+  }
+  return undefined;
+}
+async function _fq20Editar(id){
+  await window.abrirEditarEntregador._fqOrig(id);
+  const v=x=>document.getElementById(x),so=(el,dica)=>{if(!el)return;el.style.opacity='.6';el.title=dica;};
+  const em=v('ee-email');if(em){em.readOnly=true;so(em,'E-mail: só a matriz altera');}
+  ['ee-cpf','ee-banco','ee-tipo-pix','ee-chave-pix'].forEach(x=>{const el=v(x);if(el){el.disabled=true;so(el,'CPF, banco e Pix: só o próprio entregador (pelo app) ou a matriz');}});
+  v('ee-nova-senha')?.closest('.fi')?.remove();
+  document.querySelectorAll('#modal-editar-entregador [onclick*="_aprovarDocumento"],#modal-editar-entregador [onclick*="_reprovarDocumento"]').forEach(b=>b.remove());
+  const fb=v('ee-feedback');if(fb)fb.innerHTML='<span style="color:var(--text3)">E-mail, senha, CPF, banco e Pix: só a matriz (ou o próprio entregador pelo app). Cada alteração fica no log.</span>';
+}
 // franqueado 22 — centro do mapa do Novo Pedido do franqueado: a cidade da franquia
 function _fq22Centro(){
   const cid=String(_fqFranquia?.cidade||_fqSnap?.franquia?.cidade||'').toLowerCase();if(_FQ_CENTRO_CIDADE[cid])return _FQ_CENTRO_CIDADE[cid];
