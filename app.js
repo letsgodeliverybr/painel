@@ -222,7 +222,8 @@ const NAV_ITEMS_SUPORTE=[{id:'mapa',icon:'map',label:'Mapa Ao Vivo'},{id:'pedido
 // franqueado 25: +6 telas ligadas (só leitura, só a franquia); Preço Dinâmico e os 2 disparos passam a ter cadeado (só o ADM)
 const _FQ_LIGADAS=['ceo','pedidos','metricas','cadastros','saque-rapido','auditoria','cobranca-pagamento','financeiro','ranking','vagas','agendamento','logs'];
 const _FQ_BLOQUEADAS=['cac','creditos','configuracao','preco-dinamico','whatsapp','disparar-notificacoes'];
-const NAV_ITEMS_FRANQUEADO=NAV_ITEMS_ADM.map(i=>({...i,id:'fq-'+i.id,bloqueado:_FQ_BLOQUEADAS.includes(i.id)}));
+// franqueado_sem_cac (pacote franqueado_sem_cac): C.A.C. fora do menu do franqueado; endereço fq-cac cai em Pedidos
+const NAV_ITEMS_FRANQUEADO=NAV_ITEMS_ADM.filter(i=>i.id!=='cac').map(i=>({...i,id:'fq-'+i.id,bloqueado:_FQ_BLOQUEADAS.includes(i.id)}));
 const _FQ_TELAS=[...NAV_ITEMS_FRANQUEADO.map(i=>i.id),'fq-mapa','fq-lojas','fq-entregadores'];
 // links do ADM (botão do mapa, logo, atalhos) caem na tela equivalente do franqueado
 const _FQ_EQUIV={mapa:'fq-mapa',ceo:'fq-ceo',pedidos:'fq-pedidos',metricas:'fq-metricas',auditoria:'fq-auditoria'};
