@@ -2825,7 +2825,7 @@ async function _fqAtualizarTudo(){
   const _of={};(d.ofertas||[]).forEach(o=>{if(o.entregador_id)(_of[o.entregador_id]=_of[o.entregador_id]||[]).push({numero:o.numero||'',loja:o.loja||'Loja'});});
   _ofertasAguardandoPorEntregador=_of;
   allLojas=Array.isArray(d.lojas)?d.lojas:[];
-  _faixasPagamento=_fqFaixasTabela(TABELA_PAGAMENTO_ID);_faixasCobranca=_fqFaixasTabela(TABELA_COBRANCA_ID);
+  _faixasPagamento=_fqFaixasTabela(d.tabela_pagamento_padrao||TABELA_PAGAMENTO_ID);_faixasCobranca=_fqFaixasTabela(TABELA_COBRANCA_ID);   // tabelas_pagamento_franquia
   LIMITE_PEDIDOS_ALOCACAO_MANUAL=parseInt(d.config?.despacho_teto_ativos_total)||3;
   verificarNovosProtos(allPedidos);_alertarPedidosApp(allPedidos);
   const online=allMotoboys.filter(e=>e.disponivel||e.status==='ocupado').length;
@@ -2988,7 +2988,7 @@ function _fqInstalarClone(){
   embrulhar('marcarPedidoPronto',id=>_fqStatusAdm(id,'pronto'));
   embrulhar('alterarStatusPedidoTabela',(id,st)=>_fqStatusAdm(id,st));
   embrulhar('alterarStatusPedidoRelatorio',(id,st)=>_fqStatusAdm(id,st));
-  embrulhar('_getFaixasPagamento',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_pagamento_id?_fqFaixasTabela(l.tabela_pagamento_id):_faixasPagamento;});
+  embrulhar('_getFaixasPagamento',async id=>{const l=allLojas.find(x=>x.id===id);const a=l?.tabela_pagamento_id?_fqFaixasTabela(l.tabela_pagamento_id):[];return a.length?a:_faixasPagamento;});   // tabelas_pagamento_franquia
   embrulhar('_getFaixasCobranca',async id=>{const l=allLojas.find(x=>x.id===id);return l?.tabela_cobranca_id?_fqFaixasTabela(l.tabela_cobranca_id):_faixasCobranca;});
   embrulhar('_carregarOfertasAguardando',async()=>{});
   embrulhar('_buscarEscalaLetsGo',()=>_fq13Escala());
@@ -19212,7 +19212,7 @@ async function carregarTabelasPreco(){
   if(!tabelas.length){el.innerHTML='<div style="padding:32px;text-align:center;color:var(--text3)">Nenhuma Tabela. Clique ➕ Para Criar.</div>';return;}
   _tabelasPrecoCache=tabelas;
   tabelas.forEach(t=>console.log('[FAIXAS] tabela id:',t.id,'nome:',t.nome));
-  el.innerHTML=`<div style="overflow-x:auto"><table><thead><tr><th>Nome</th><th>Status</th><th>Ações</th></tr></thead><tbody>${tabelas.map(t=>`<tr><td style="font-weight:600;color:var(--text)">💰 ${t.nome}</td><td><span class="p-badge b-${t.ativa?'em_rota':'fila'}">${t.ativa?'Ativa':'Inativa'}</span></td><td style="display:flex;gap:6px"><button class="btn-sm btn-primary-sm" onclick="verFaixasTabela('${t.id}')">${_icone('chart-column',16,'btn-ico')}Ver Faixas</button><button class="btn-sm" style="background:#f59e0b;color:#fff" onclick="renomearTabela('${t.id}','${(t.nome||'').replace(/'/g,"\\'")}')">${_icone('pencil',16)}</button><button class="btn-sm" style="background:#6366f1;color:#fff" onclick="clonarTabela('${t.id}','${(t.nome||'').replace(/'/g,"\\'")}')" title="Clonar Tabela">${_icone('clipboard-list',16)}</button><button class="btn-sm" style="background:var(--red);color:#fff" onclick="excluirTabela('${t.id}')">${_icone('trash-2',16)}</button></td></tr>`).join('')}</tbody></table></div>`;
+  el.innerHTML=`<div style="overflow-x:auto"><table><thead><tr><th>Nome</th><th>Status</th><th>Ações</th></tr></thead><tbody>${tabelas.map(t=>`<tr><td style="font-weight:600;color:var(--text)">💰 ${t.nome}${t.franquia_id&&t.franquia_id!=='f0000000-0000-4000-8000-000000000001'&&currentPerfil!=='franqueado'?` <span class="p-badge" style="background:#10b98120;color:#10b981">${_escHtml(String((_franquiasLista||[]).find(f=>f.id===t.franquia_id)?.cidade||'Franquia'))}</span>`:''}</td><td><span class="p-badge b-${t.ativa?'em_rota':'fila'}">${t.ativa?'Ativa':'Inativa'}</span></td><td style="display:flex;gap:6px"><button class="btn-sm btn-primary-sm" onclick="verFaixasTabela('${t.id}')">${_icone('chart-column',16,'btn-ico')}Ver Faixas</button><button class="btn-sm" style="background:#f59e0b;color:#fff" onclick="renomearTabela('${t.id}','${(t.nome||'').replace(/'/g,"\\'")}')">${_icone('pencil',16)}</button><button class="btn-sm" style="background:#6366f1;color:#fff" onclick="clonarTabela('${t.id}','${(t.nome||'').replace(/'/g,"\\'")}')" title="Clonar Tabela">${_icone('clipboard-list',16)}</button><button class="btn-sm" style="background:var(--red);color:#fff" onclick="excluirTabela('${t.id}')">${_icone('trash-2',16)}</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 function verFaixasTabela(id){const t=_tabelasPrecoCache.find(x=>x.id===id);if(t)verFaixas(t.id,t.nome,t.tipo||'cobranca');}
 // Nome da tabela dentro de onclick='...': o apóstrofo de LET'S fechava a
@@ -19237,7 +19237,7 @@ async function salvarKmAdicional(tabelaId,tabelaNome,tipo){
   showNotif('✅ Taxa KM Adicional Salva!',`R$ ${val.toFixed(2)}/km`);
   verFaixas(tabelaId,tabelaNome,tipo);
 }
-async function excluirFaixa(faixaId,tabelaId,tabelaNome,tipo){if(!confirm('Excluir?'))return;await db('tabelas_preco_faixas','DELETE',null,`?id=eq.${faixaId}`);showNotif('🗑️ Faixa Excluída','','var(--red)');verFaixas(tabelaId,tabelaNome,tipo);}
+async function excluirFaixa(faixaId,tabelaId,tabelaNome,tipo){if(currentPerfil==='franqueado')return _tpfExcluirFaixa(faixaId,tabelaId,tabelaNome,tipo);if(!confirm('Excluir?'))return;const r=await _tpDelete('tabelas_preco_faixas',`?id=eq.${faixaId}`);if(r.ok&&r.n>0){delete _faixasCachePorTabela[tabelaId];delete _faixasCachePorTabelaPag[tabelaId];showNotif('🗑️ Faixa Excluída','','var(--red)');}else showNotif('Faixa Não Excluída',r.erro||'O banco não excluiu a faixa.','var(--yellow)');verFaixas(tabelaId,tabelaNome,tipo);}
 async function salvarKmAdicional(tabelaId,tabelaNome,tipo){
   const val=parseFloat(document.getElementById('kma-valor')?.value)||0;
   const res=await dbPatch('tabelas_preco',{km_adicional_valor:val,updated_at:new Date().toISOString()},`?id=eq.${tabelaId}`);
@@ -19282,7 +19282,57 @@ async function salvarEdicaoFaixa(faixaId,tabelaId,tabelaNome,tipo){
   if(res===null){if(fb)fb.innerHTML='<span style="color:#ef4444;font-size:12px">❌ Erro ao salvar. Veja o console.</span>';showNotif('❌ Erro Ao Salvar Faixa','','var(--red)');return;}
   showNotif('✅ Faixa Atualizada!','');verFaixas(tabelaId,tabelaNome,tipo);
 }
-async function excluirTabela(id){if(!confirm('Excluir Tabela E Faixas?'))return;await db('tabelas_preco_faixas','DELETE',null,`?tabela_id=eq.${id}`);await db('tabelas_preco','DELETE',null,`?id=eq.${id}`);showNotif('🗑️ Excluída','','var(--red)');carregarTabelasPreco();}
+// tabelas_pagamento_franquia (pacote tabelas_pagamento_franquia)
+// DELETE que diz quantas linhas o banco apagou (o db() devolve [] tanto no sucesso quanto na recusa silenciosa da regra de acesso)
+async function _tpDelete(table,filters){
+  try{const r=await fetch(`${SB_URL}/rest/v1/${table}${filters}`,{method:'DELETE',headers:{'apikey':SB_KEY,'Authorization':await _authHeader(),'Prefer':'return=representation'}});
+    const t=await r.text();let j=null;try{j=t?JSON.parse(t):null;}catch{}
+    if(!r.ok)return{ok:false,n:0,erro:j?.message||`Erro ${r.status}`};return{ok:true,n:Array.isArray(j)?j.length:0};}
+  catch(e){return{ok:false,n:0,erro:'Erro De Conexão.'};}
+}
+async function _tpLojasUsando(id){
+  try{const r=await fetch(`${SB_URL}/rest/v1/lojas?or=(tabela_cobranca_id.eq.${id},tabela_pagamento_id.eq.${id})&select=id`,{headers:{'apikey':SB_KEY,'Authorization':await _authHeader()}});
+    const j=r.ok?await r.json():null;return Array.isArray(j)?j.length:null;}catch(e){return null;}
+}
+async function excluirTabela(id){
+  if(currentPerfil==='franqueado')return _tpfArquivar(id);
+  if([TABELA_PAGAMENTO_ID,TABELA_COBRANCA_ID].includes(id)){showNotif('🔒 Tabela Oficial','A tabela oficial não pode ser excluída.','var(--yellow)');return;}
+  const uso=await _tpLojasUsando(id);
+  if(uso===null){showNotif('Não Excluída','Não foi possível conferir se alguma loja usa esta tabela.','var(--yellow)');return;}
+  if(uso>0){showNotif('🔒 Tabela Em Uso',`${uso} Loja(s) Usam Esta Tabela. Troque A Tabela Delas Antes De Excluir.`,'var(--yellow)');return;}
+  if(!confirm('Excluir Tabela E Faixas?'))return;
+  const r=await _tpDelete('tabelas_preco',`?id=eq.${id}`);   // as faixas saem junto com a tabela (ON DELETE CASCADE), de uma vez
+  if(r.ok&&r.n>0)showNotif('🗑️ Excluída','','var(--red)');else showNotif('Não Excluída',r.erro||'O banco não excluiu a tabela.','var(--yellow)');
+  carregarTabelasPreco();
+}
+// franqueado: só as tabelas de PAGAMENTO da franquia dele, pelas funções do banco (que conferem a franquia); cobrança = só consulta
+function _tpfTipo(id){return(_tabelasPrecoCache||[]).find(t=>t.id===id)?.tipo||_tabAba;}
+function _tpfPode(tipo){if(tipo==='pagamento')return true;_fq25Aviso();return false;}
+async function _tpfChamar(fn,args,okMsg){const r=await _fqRpc(fn,args);if(!r.ok){showNotif('🔒 Não Foi Possível',r.error||'O banco recusou.','var(--yellow)');return null;}if(okMsg)showNotif(okMsg,'');return r.data||{};}
+function _tpfNum(id){return parseFloat(document.getElementById(id)?.value)||0;}
+const _TPF={
+  renomearTabela:async(id,nomeAtual)=>{if(!_tpfPode(_tpfTipo(id)))return;const n=(prompt('Novo Nome Da Tabela:',nomeAtual)||'').trim();if(!n||n===nomeAtual)return;
+    if(await _tpfChamar('franqueado_tabela_pagamento_salvar',{p_id:id,p_nome:n},'✅ Tabela Renomeada!'))carregarTabelasPreco();},
+  clonarTabela:async(id)=>{if(!_tpfPode(_tpfTipo(id)))return;if(await _tpfChamar('franqueado_tabela_pagamento_copiar',{p_id:id},'✅ Tabela Copiada!'))carregarTabelasPreco();},
+  salvarKmAdicional:async(tabelaId,tabelaNome,tipo)=>{if(!_tpfPode(tipo))return;
+    if(await _tpfChamar('franqueado_tabela_pagamento_salvar',{p_id:tabelaId,p_km_adicional:_tpfNum('kma-valor')},'✅ Taxa KM Adicional Salva!'))verFaixas(tabelaId,tabelaNome,tipo);},
+  salvarNovaTabela:async(tipo)=>{if(!_tpfPode(tipo))return;const nome=(document.getElementById('tp-nome')?.value||'').trim(),fb=document.getElementById('tp-feedback');
+    if(!nome){if(fb)fb.innerHTML='<div style="color:var(--red);font-size:12px">Informe O Nome</div>';return;}
+    const faixas=[];for(let i=0;i<_faixaCount;i++){if(!document.getElementById(`f-ate-${i}`))continue;const ate=_tpfNum(`f-ate-${i}`);if(ate>0)faixas.push({km_de:_tpfNum(`f-de-${i}`),km_ate:ate,valor_sem_retorno:_tpfNum(`f-sem-${i}`),valor_com_retorno:_tpfNum(`f-com-${i}`)});}
+    if(await _tpfChamar('franqueado_tabela_pagamento_salvar',{p_nome:nome,p_km_adicional:_tpfNum('tp-km-adicional')||2,p_faixas:faixas},'✅ Tabela Criada!')){fecharModal('modal-tabela-preco');carregarTabelasPreco();}},
+  adicionarFaixa:async(tabelaId,tabelaNome,tipo)=>{if(!_tpfPode(tipo))return;fecharModal('modal-tabela-preco');
+    const de=prompt('Km De:','0'),ate=prompt('Km Até:',''),sem=prompt('Sem Retorno (R$):','0.0000'),com=prompt('Com Retorno (R$):','0.0000');if(!ate)return;
+    await _tpfChamar('franqueado_faixa_pagamento_salvar',{p_tabela:tabelaId,p_id:null,p_km_de:parseFloat(de)||0,p_km_ate:parseFloat(ate)||0,p_sem:parseFloat(sem)||0,p_com:parseFloat(com)||0},'✅ Faixa Adicionada!');verFaixas(tabelaId,tabelaNome,tipo);},
+  salvarEdicaoFaixa:async(faixaId,tabelaId,tabelaNome,tipo)=>{if(!_tpfPode(tipo))return;
+    if(await _tpfChamar('franqueado_faixa_pagamento_salvar',{p_tabela:tabelaId,p_id:faixaId,p_km_de:_tpfNum('ef-de'),p_km_ate:_tpfNum('ef-ate'),p_sem:_tpfNum('ef-sem'),p_com:_tpfNum('ef-com')},'✅ Faixa Atualizada!'))verFaixas(tabelaId,tabelaNome,tipo);}
+};
+async function _tpfExcluirFaixa(faixaId,tabelaId,tabelaNome,tipo){if(!_tpfPode(tipo))return;if(!confirm('Excluir?'))return;
+  if(await _tpfChamar('franqueado_faixa_pagamento_excluir',{p_id:faixaId},'🗑️ Faixa Excluída'))verFaixas(tabelaId,tabelaNome,tipo);}
+async function _tpfArquivar(id){if(!_tpfPode(_tpfTipo(id)))return;const t=(_tabelasPrecoCache||[]).find(x=>x.id===id);const reativar=!!(t&&!t.ativa);
+  if(!confirm(reativar?'Reativar Esta Tabela?':'Arquivar Esta Tabela? Ela Fica Inativa E Não É Apagada.'))return;
+  if(await _tpfChamar('franqueado_tabela_pagamento_arquivar',{p_id:id,p_ativa:reativar},reativar?'✅ Tabela Reativada':'📦 Tabela Arquivada'))carregarTabelasPreco();}
+(function _tpfInstalar(){const g=typeof window!=='undefined'?window:globalThis;Object.keys(_TPF).forEach(n=>{const o=g[n];if(typeof o!=='function')return;
+  g[n]=function(...a){return currentPerfil==='franqueado'?_TPF[n](...a):o.apply(this,a);};g[n]._fqOrig=o;});})();
 async function renomearTabela(id,nomeAtual){
   const novoNome=(prompt('Novo Nome Da Tabela:',nomeAtual)||'').trim();
   if(!novoNome||novoNome===nomeAtual)return;
