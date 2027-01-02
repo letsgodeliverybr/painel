@@ -2605,7 +2605,7 @@ async function _fqAuditoria(){
       <td style="font-weight:600">${_escHtml(_FQ_AUD[x.tipo]||x.tipo)}</td><td>#${_escHtml(x.numero||'—')}</td><td>${_escHtml(x.loja||'—')}</td><td style="font-size:12px">${_fqHora(x.criado)}</td><td style="font-size:12px">${_escHtml(x.detalhe)}</td></tr>`).join('')}</tbody></table></div>`
       :'<div style="padding:32px;text-align:center;color:var(--text3)">✅ Nenhum problema encontrado no período</div>'}</div>`;
 }
-const _FQ_FASE1={mapa:_fqMapa,ceo:()=>_fqVisao(),metricas:()=>_fqDesempenho(),auditoria:_fqAuditoria};
+const _FQ_FASE1={mapa:_fqMapa,ceo:()=>renderCeoPage(),metricas:()=>_fqDesempenho(),auditoria:_fqAuditoria};   // franqueado 23: Visão Executiva do ADM
 async function _fqRender(tela){
   const body=document.getElementById('app-body');if(!body)return;
   if(!_fqFranquia){const r=await _odRpc('franqueado_inicio',{});_fqFranquia=r.ok?r.data?.franquia:null;}
@@ -3238,6 +3238,28 @@ function _fq21Instalar(){
   emb('_copiarCodigoPix',function(){showNotif('🔒 Gerar Pix Bloqueado',_FQ21_AVISO_SEM_QR+'.','var(--yellow)');});
 }
 _fq21Instalar();
+// franqueado 23 — Visão Executiva do franqueado = a do ADM (renderCeoPage), com os dados só da cidade (franqueado_visao_adm)
+function _fq23Selo(){return currentPerfil==='franqueado'?'Franqueado':'CEO';}
+function _fq23Local(){if(currentPerfil!=='franqueado')return 'Ribeirão Preto - SP';return _fqFranquia?.cidade?`${_fqFranquia.cidade} - ${_fqFranquia.uf||''}`:'';}
+async function _fq23Carregar(){
+  const _set=(id,html)=>{const el=document.getElementById(id);if(el)el.innerHTML=html;};
+  const r=await _fqRpc('franqueado_visao_adm',{});
+  if(!r.ok){_set('ceo-alertas',`<div style="text-align:center;padding:16px;color:#ef4444;font-size:13px">${_escHtml(r.error)}</div>`);_ceoPedidosCache=[];_ceoSetPeriodo(_ceoPeriodoAtual);return;}
+  const d=r.data||{};
+  if(d.franquia&&d.franquia.cidade){_fqFranquia={...(_fqFranquia||{}),cidade:d.franquia.cidade,uf:d.franquia.uf};_set('ceo-local',_escHtml(_fq23Local()));}
+  _ceoPedidosCache=Array.isArray(d.pedidos)?d.pedidos:[];
+  // mesmos alertas do ADM, só da cidade (faturas vencidas: mesma conta de vencimento do ADM); sem os alertas de segurança da matriz
+  const al=(cor,txt,tab)=>`<div class="ceo-alert"${tab?` onclick="goTab('${tab}')"`:''}><span class="ceo-alert-dot" style="background:${cor}"></span><span class="ceo-alert-text">${txt}</span></div>`;
+  const cobs=(Array.isArray(d.cobrancas)?d.cobrancas:[]).map(c=>({...c,_diasAtraso:_diasAtrasoFatura(_faturaVencimentoYMD(c))})).filter(c=>c._diasAtraso>=1);
+  const alertas=[],n=x=>+x||0,ps=n(d.prontos_sem_entregador_10min),pl=n(d.lojas_pipeline),ea=n(d.entregadores_em_analise);
+  if(ps)alertas.push(al('#ef4444',`🔴 <b>${ps} Pedido${ps===1?'':'s'} Pronto${ps===1?'':'s'}</b> Sem Entregador Há Mais De 10 Min`,'mapa'));
+  if(cobs.length){const v=cobs.reduce((s,c)=>s+(parseFloat(c.valor_total)||0),0);alertas.push(al('#ef4444',`🔴 <b>${cobs.length} Loja${cobs.length===1?'':'s'}</b> Com Fatura Vencida — ${_fmtMoedaCaixa(v)} Em Aberto`,''));}
+  if(pl)alertas.push(al('#eab308',`🟡 <b>${pl} Loja${pl===1?'':'s'}</b> Aguardando Aprovação De Cadastro`,'cadastros'));
+  if(ea)alertas.push(al('#eab308',`🟡 <b>${ea} Entregador${ea===1?'':'es'}</b> Aguardando Aprovação De Cadastro`,'cadastros'));
+  _set('ceo-alertas',alertas.length?alertas.join(''):'<div style="text-align:center;padding:16px;color:#22c55e;font-size:13px;font-weight:600">✓ Tudo Sob Controle</div>');
+  _ceoUltimaAtualizacao=Date.now();
+  _ceoSetPeriodo(_ceoPeriodoAtual);
+}
 // franqueado 20 — Cadastros > Entregadores: Disponível / Offline, Bloquear / Desbloquear, Novo Entregador e o Editar Entregador do ADM,
 // só entregadores da cidade (o banco confere em franqueado_entregador_* e grava o log franqueado_acao_entregador)
 var _fq20Ult=null;   // ficha do último Editar aberto: {id, em, p}
@@ -12251,22 +12273,22 @@ function renderCeoPage(){
   document.getElementById('app-body').innerHTML=`<div class="ceo-page">
     <div class="ceo-header">
       <div class="ceo-greeting-block">
-        <h1>${saudacao.icone} ${saudacao.texto}, ${primeiroNome} <span class="ceo-badge-ceo">CEO</span></h1>
+        <h1>${saudacao.icone} ${saudacao.texto}, ${primeiroNome} <span class="ceo-badge-ceo">${_fq23Selo()}</span></h1>
         <div class="ceo-subtitle">Aqui Está O Resumo Da Performance Da Let's Go Delivery Hoje.</div>
         <div class="ceo-frase">"${_ceoFraseDoDia()}"</div>
       </div>
       <div class="ceo-header-right">
         <div class="ceo-meta-loc">
-          <span>📍 Ribeirão Preto - SP</span>
+          <span>📍 <span id="ceo-local">${_escHtml(_fq23Local())}</span></span>
           <span>📅 <span id="ceo-data-atual">${hojeFmt}</span> · 🕐 <span id="ceo-hora-atual">${horaFmt}</span></span>
           ${_dataComemorativaHoje()?`<span style="font-size:11px;color:var(--text3);opacity:.85">Hoje É Dia De ${_dataComemorativaHoje()}</span>`:''}
         </div>
         <div class="ceo-avatar-wrap">
-          <div class="ceo-avatar" onclick="_ceoToggleDropdown()"><img src="https://letsgodeliverybr.github.io/painel/img/gabriel-avatar.png" alt="${nomeUsuario}" onerror="this.parentElement.textContent='${iniciais}'"/></div>
+          <div class="ceo-avatar" onclick="_ceoToggleDropdown()">${currentPerfil==='franqueado'?iniciais:`<img src="https://letsgodeliverybr.github.io/painel/img/gabriel-avatar.png" alt="${nomeUsuario}" onerror="this.parentElement.textContent='${iniciais}'"/>`}</div>
           <div class="ceo-dropdown" id="ceo-dropdown">
-            <div style="padding:10px 14px;border-bottom:1px solid var(--border)"><div style="font-size:12.5px;font-weight:700;color:var(--text)">${nomeUsuario}</div><div style="font-size:11px;color:var(--text3)">CEO</div></div>
+            <div style="padding:10px 14px;border-bottom:1px solid var(--border)"><div style="font-size:12.5px;font-weight:700;color:var(--text)">${nomeUsuario}</div><div style="font-size:11px;color:var(--text3)">${_fq23Selo()}</div></div>
             <button onclick="_ceoToggleDropdown();showNotif('Em Breve','Edição De Perfil Ainda Não Está Disponível.','var(--text3)')">${_icone('user',16,'btn-ico')}Meu Perfil</button>
-            <button onclick="_ceoToggleDropdown();goTab('configuracao')">${_icone('settings',16,'btn-ico')}Configurações</button>
+            ${currentPerfil==='franqueado'?'':`<button onclick="_ceoToggleDropdown();goTab('configuracao')">${_icone('settings',16,'btn-ico')}Configurações</button>`}
             <button onclick="logout()" style="color:#ef4444">${_icone('log-out',16,'btn-ico')}Sair</button>
           </div>
         </div>
@@ -12306,6 +12328,7 @@ function renderCeoPage(){
   // com a mesma fonte (_METAS_CONFIG/_buscarMeta/configuracoes).
 }
 async function _carregarDadosCeo(){
+  if(currentPerfil==='franqueado')return _fq23Carregar();   // franqueado 23: só a cidade, por franqueado_visao_adm
   const hoje=_dataHojeBrasilia();
   const hojeDate=new Date();
   const dataIni12m=new Date(hojeDate.getFullYear()-1,hojeDate.getMonth(),hojeDate.getDate()).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
