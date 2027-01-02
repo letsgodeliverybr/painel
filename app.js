@@ -2699,6 +2699,12 @@ async function _fqMudarStatus(id,status,numero){
   if(!r.ok){showNotif('Não Foi Possível',r.error,'var(--red)');return;}
   if(r.data&&r.data.ok===false){showNotif('Pedido Não Mudou',`#${numero}: ${r.data.motivo||'o banco manteve o pedido.'}`,'var(--yellow)');_fqRecarregar();return;}
   showNotif('✅ Pedido Atualizado',`#${numero}`,'var(--green)');_fqRecarregar();
+  if(status==='em_rota')_fq24WhatsEmRota(id);   // franqueado 24: WhatsApp de rastreio, igual ao ADM
+}
+// franqueado 24 — WhatsApp de rastreio no Em Rota (o servidor usa a Evolution da matriz; sem configuração, não envia, como no ADM)
+async function _fq24WhatsEmRota(id){
+  const r=await _fqRpc('franqueado_pedido_whatsapp_em_rota',{p_pedido:id,p_link_base:window.location.origin+window.location.pathname});
+  if(r.ok&&r.data&&r.data.enviado)showNotif('📲 WhatsApp Enviado!',r.data.cliente||'','#22c55e');
 }
 async function _fqAlocarAbrir(id,numero){
   const r=await _odRpc('franqueado_entregadores',{});
