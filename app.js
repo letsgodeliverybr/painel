@@ -3552,6 +3552,7 @@ function showNotif(title,msg,color='var(--green)'){
 // ═══════════════════════════════════════════════
 async function abrirModal(id){
   if(id==='modal-pedido'&&_suporteNaoCria())return;
+  if(id==='modal-pedido'){const _e=document.getElementById('np-numero');if(_e&&_e.dataset.numAuto&&_e.value===_e.dataset.numAuto)_e.value='';if(_e)delete _e.dataset.numAuto;}
   document.getElementById(id).classList.add('open');
   if(id==='modal-pedido'){
     _npRetornoAtivo=false;_npRetItens=[];_retCardFechar();
@@ -3832,7 +3833,18 @@ async function _criarEntregaRapidaToggle(){
     _crCalcularTaxa();
   }
 }
+// pedido_sem_duplicado painel (pacote pedido_sem_duplicado)
+// Número do formulário: o digitado, ou um sorteado UMA vez e escrito no campo (reenvio usa o mesmo número).
+function _numeroPedidoForm(id){const e=document.getElementById(id);const v=(e?.value||'').trim();if(v)return v;
+  const n=String(Math.floor(Math.random()*9000+1000)).padStart(4,'0');if(e){e.value=n;e.dataset.numAuto=n;}return n;}
+function _avisoPedidoDuplicado(num){showNotif('Pedido Já Criado',`O pedido #${num} já foi criado agora há pouco para este endereço; não foi criado de novo.`,'var(--yellow)');}
+let _crEnviando=false;
 async function _criarEntregaRapida(){
+  if(_crEnviando)return;
+  _crEnviando=true;const _b=document.getElementById('btn-criar-entrega');if(_b)_b.disabled=true;
+  try{await _criarEntregaRapidaInterno();}finally{_crEnviando=false;if(_b)_b.disabled=false;}
+}
+async function _criarEntregaRapidaInterno(){
   if(_suporteNaoCria())return;
   const endereco=(document.getElementById('cr-endereco')?.value||'').trim();
   const cliente=(document.getElementById('cr-cliente')?.value||'').trim();
@@ -3886,7 +3898,7 @@ async function _criarEntregaRapida(){
   // _atualizarBtnCriarEntrega(). Só saldo insuficiente (crédito) bloqueia
   // de verdade.
   const agora=_agoraBrasilia();
-  const numFinal=((document.getElementById('cr-numero-pedido')?.value||'').trim())||String(Math.floor(Math.random()*9000+1000)).padStart(4,'0');
+  const numFinal=_numeroPedidoForm('cr-numero-pedido');
   const endFinal=complemento?`${endereco} - ${complemento}`:endereco;
   const geo=await geocodificarEndereco(endereco).catch(e=>{console.error('[CR] geocodificarEndereco erro:',e);return null;});
   console.log('[CR] geo resultado:', geo);
@@ -3917,6 +3929,7 @@ async function _criarEntregaRapida(){
   // Etapa 2c: quem confere o saldo e debita é o banco, na gravação.
   const _rCr=await _dbPostPedido(pedido);
   if(!_rCr.ok&&_rCr.hint==='saldo_insuficiente'){_avisoSaldoInsuficiente(_rCr.erro);return;}
+  if(!_rCr.ok&&_rCr.hint==='pedido_duplicado'){_avisoPedidoDuplicado(numFinal);return;}
   if(!_rCr.ok){showNotif('Erro','Falha Ao Criar Entrega','var(--red)');return;}
   result=_rCr.data;
   console.log('[CR] resultado POST:', result);
@@ -8804,7 +8817,7 @@ async function _criarPedidoInterno(){
   const endereco=(document.getElementById('np-endereco')||{}).value||'';
   const complemento=((document.getElementById('np-complemento')||{}).value||'').trim();
   const valor=parseFloat((document.getElementById('np-valor')||{}).value)||0;
-  const numero=((document.getElementById('np-numero')||{}).value||'').trim()||String(Math.floor(Math.random()*9000+1000)).padStart(4,'0');
+  const numero=_numeroPedidoForm('np-numero');
   const descricao=(document.getElementById('np-descricao')||{}).value||'';
   const cliente=(document.getElementById('np-cliente')||{}).value||'';
   const telefonePedido=(document.getElementById('np-telefone')||{}).value||'';
@@ -8880,6 +8893,7 @@ async function _criarPedidoInterno(){
   if(agendarOn&&agendadoParaVal)pedido.agendado_para=new Date(agendadoParaVal).toISOString();
   // Etapa 2c: saldo conferido e débito gravado pelo banco, na gravação.
   const _rNp=await _dbPostPedido(pedido);
+  if(!_rNp.ok&&_rNp.hint==='pedido_duplicado'){if(fb)fb.innerHTML='';_avisoPedidoDuplicado(numero);return;}
   if(!_rNp.ok&&_rNp.hint==='saldo_insuficiente'){if(fb)fb.innerHTML='';_avisoSaldoInsuficiente(_rNp.erro);return;}
   const result=_rNp.data;
   await logAcao('criar_pedido',{numero,endereco,valor,origem:currentPerfil,loja_id:finalLojaId,agendado:agendarOn||false});
