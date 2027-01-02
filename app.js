@@ -5572,11 +5572,16 @@ function _blocoPedidoApp(p){
   const total=p.total_pedido!=null?`R$ ${parseFloat(p.total_pedido).toFixed(2).replace('.',',')}`:'';
   const pg={pix:'Pix',cartao:'Cartão',dinheiro:'Dinheiro'}[p.forma_pagamento]||p.forma_pagamento||'';
   const nome=String(p.cliente_nome||p.cliente||'').trim().split(/\s+/)[0]||'';
-  const msg=encodeURIComponent(`Olá${nome?' '+nome:''}! Recebemos seu pedido #${p.numero||''} pelo app Let's Go${total?` (total ${total}${pg?`, pagamento ${pg}`:''})`:''}. Vamos confirmar o pagamento para começar o preparo.`);
+  const _lj=allLojas.find(l=>l.id===p.loja_id)||{};const _chave=String(_lj.chave_pix_cliente||'').trim();  // cardapio_fluxo_loja
+  const _ent=parseFloat(p.taxa_entrega)>0?`R$ ${parseFloat(p.taxa_entrega).toFixed(2).replace('.',',')}`:'';
+  const _semPreco=p.origem==='app_cliente'&&!p.retirada&&!_ent;
+  const msg=encodeURIComponent(`Olá${nome?' '+nome:''}! Recebemos seu pedido #${p.numero||''} pelo app Let's Go.${_semPreco?' Já já mandamos o valor com a entrega.':` Total ${total}${_ent?` (entrega ${_ent})`:''}.`}${!_semPreco&&_chave?` Pague por Pix na chave: ${_chave}`:''}${!_semPreco?' Assim que o Pix cair, começamos o preparo.':''}`);
   const bt='flex:1;min-width:90px;border-radius:8px;padding:8px 6px;font-size:11px;font-weight:700;cursor:pointer;font-family:Inter,sans-serif;text-align:center;text-decoration:none';
   return `<div onclick="event.stopPropagation()" style="margin-top:8px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.6);border-radius:10px;padding:10px">
     <div style="font-size:12px;font-weight:800;color:#f59e0b;margin-bottom:4px">📱 Novo Pedido Do App${p.origem==='app_cliente_favor'?' (Favor)':''}${p.retirada?' · Retirada':''}${total?' · '+total:''}${pg?' · '+_escHtml(pg):''}</div>
-    <div style="font-size:11px;color:var(--sb-text3);margin-bottom:8px">Confirme O Pagamento Com O Cliente E Aceite Para Começar O Preparo.</div>
+    <div style="font-size:11px;color:var(--sb-text3);margin-bottom:8px">Confirme O Pix Com O Cliente E Aceite: A Entrega Sai Do Seu Crédito E O Entregador É Chamado Na Hora.</div>
+    ${p.origem==='app_cliente'&&!p.retirada?`<div style="font-size:11px;font-weight:700;margin-bottom:6px;color:${_ent?'var(--sb-text2)':'#ef4444'}">${_ent?`🛵 Entrega ${_ent} · Total ${_escHtml(total)}`:'🛵 Entrega Ainda Sem Preço — Localize O Endereço'}</div>`:''}
+    <div style="font-size:11px;margin-bottom:6px;color:${_chave?'var(--sb-text3)':'#f59e0b'}">${_chave?`Pix Da Loja: ${_escHtml(_chave)}`:'Loja Sem Chave Pix Para O Cliente'} · <a href="#" onclick="event.preventDefault();event.stopPropagation();_cardapioChavePix('${p.loja_id}')" style="color:#3b82f6">${_chave?'Trocar':'Cadastrar'}</a></div>
     ${p.origem==='app_cliente'&&!p.retirada?(_pedidoAppSemGeo(p)?`<div style="font-size:11px;font-weight:700;color:#ef4444;margin-bottom:6px">📍 Endereço Ainda Sem Localização${_pedidosAppGeoTentados.has(p.id)?' — Confira No Editar Pedido':''}</div>`:`<div style="font-size:11px;color:var(--sb-text3);margin-bottom:6px">📍 ${String(parseFloat(p.distancia_km).toFixed(1)).replace('.',',')} km Da Loja</div>`):''}
     ${tel.length>=12?'':`<div style="font-size:11px;font-weight:700;color:#ef4444;margin-bottom:6px">📞 Pedido Sem Telefone Do Cliente</div>`}
     <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -5585,14 +5590,15 @@ function _blocoPedidoApp(p){
       <button onclick="event.stopPropagation();_recusarPedidoApp('${p.id}')" style="${bt};background:rgba(239,68,68,.12);color:#ef4444;border:1px solid rgba(239,68,68,.55)">Recusar</button>
     </div></div>`;
 }
-const _ERROS_PEDIDO_APP={sem_permissao:'Esse Pedido Não É Da Sua Loja.',pedido_ja_tratado:'Esse Pedido Já Foi Aceito Ou Recusado.',pedido_invalido:'Pedido Não Encontrado.',motivo_obrigatorio:'Informe O Motivo.'};
+const _ERROS_PEDIDO_APP={sem_preco:'A Entrega Ainda Está Sem Preço. Localize O Endereço No Editar Pedido.',sem_permissao:'Esse Pedido Não É Da Sua Loja.',pedido_ja_tratado:'Esse Pedido Já Foi Aceito Ou Recusado.',pedido_invalido:'Pedido Não Encontrado.',motivo_obrigatorio:'Informe O Motivo.'};
 function _erroPedidoApp(e){const k=Object.keys(_ERROS_PEDIDO_APP).find(k=>String(e||'').includes(k));return k?_ERROS_PEDIDO_APP[k]:(e||'Erro');}
 // ── Localização do pedido do app (pacote pedido_app_completo, 2026-12) ──
 // O app manda só o endereço em texto. Aqui o painel localiza (mesmas funções do Novo Pedido, saindo da loja)
 // e grava latitude/longitude/distancia_km e, se faltar, taxa_motoboy pela tabela da loja. Uma tentativa
 // automática por pedido ao chegar; o Aceitar tenta de novo e não deixa aceitar sem localização.
 let _pedidosAppGeoTentados=new Set();
-const _MOTIVOS_GEO_APP={loja_sem_localizacao:'A Loja Está Sem Localização No Cadastro.',sem_endereco:'O Pedido Veio Sem Endereço.',endereco_nao_encontrado:'Endereço Não Encontrado.',fora_da_area:'Endereço A Mais De 32 km Da Loja.',erro_ao_salvar:'Não Foi Possível Salvar A Localização.'};
+// cardapio_fluxo_loja (pacote cardapio_fluxo_loja)
+const _MOTIVOS_GEO_APP={sem_tabela:'A Loja Está Sem Tabela De Cobrança.',loja_sem_localizacao:'A Loja Está Sem Localização No Cadastro.',sem_endereco:'O Pedido Veio Sem Endereço.',endereco_nao_encontrado:'Endereço Não Encontrado.',fora_da_area:'Endereço A Mais De 32 km Da Loja.',erro_ao_salvar:'Não Foi Possível Salvar A Localização.'};
 function _pedidoAppSemGeo(p){return !!p&&p.origem==='app_cliente'&&!p.retirada&&!(p.latitude!=null&&p.longitude!=null&&parseFloat(p.distancia_km)>0);}
 function _cidadeDaLoja(end){const m=String(end||'').match(/,\s*([^,\d][^,]*?)\s*-\s*([A-Z]{2})\s*(?:,|$)/);return m?{cidade:m[1].trim(),estado:m[2]}:{cidade:'',estado:''};}
 async function _completarPedidoApp(p,forcar){
@@ -5602,27 +5608,34 @@ async function _completarPedidoApp(p,forcar){
   const loja=allLojas.find(l=>l.id===p.loja_id);
   const latL=parseFloat(loja?.latitude),lngL=parseFloat(loja?.longitude);
   if(!isFinite(latL)||!isFinite(lngL))return{ok:false,motivo:'loja_sem_localizacao'};
+  // cardapio_fluxo_loja: se o app mandou o GPS do cliente, usa; senão localiza pelo endereço, como antes
+  let geo=(p.latitude!=null&&p.longitude!=null&&isFinite(parseFloat(p.latitude))&&isFinite(parseFloat(p.longitude)))?{lat:parseFloat(p.latitude),lng:parseFloat(p.longitude),display:'GPS do app',doApp:true}:null;
+  if(!geo){
   const end=String(p.endereco||'').trim();
   if(!end)return{ok:false,motivo:'sem_endereco'};
   const {cidade,estado}=_cidadeDaLoja(loja.endereco||p.endereco_loja);
-  const geo=await geocodificarEndereco(end,cidade,estado);
+  geo=await geocodificarEndereco(end,cidade,estado);
   if(!geo)return{ok:false,motivo:'endereco_nao_encontrado'};
+  }
   const distKm=parseFloat((await calcularDistanciaRota(latL,lngL,geo.lat,geo.lng)).toFixed(2));
   if(!(distKm>0)||distKm>32)return{ok:false,motivo:'fora_da_area',distKm};
-  const upd={latitude:geo.lat,longitude:geo.lng,distancia_km:distKm};
-  const r=await db('pedidos','PATCH',upd,`?id=eq.${p.id}`);
-  if(!Array.isArray(r)||r.length!==1)return{ok:false,motivo:'erro_ao_salvar'};
+  // cardapio_fluxo_loja: grava só a localização; distância, entrega (tabela de cobrança da loja), motoboy e total saem do banco
+  if(!geo.doApp){const r=await db('pedidos','PATCH',{latitude:geo.lat,longitude:geo.lng},`?id=eq.${p.id}`);if(!Array.isArray(r)||r.length!==1)return{ok:false,motivo:'erro_ao_salvar'};}
+  const pr=await _dbRpcDetalhe('pedido_app_precificar',{p_pedido:p.id,p_km:distKm});
+  if(!pr.ok)return{ok:false,motivo:/sem_tabela/.test(pr.erro||'')?'sem_tabela':/fora_da_area/.test(pr.erro||'')?'fora_da_area':'erro_ao_salvar',distKm};
+  const upd={latitude:geo.lat,longitude:geo.lng,distancia_km:distKm,taxa_entrega:pr.data?.entrega,taxa_motoboy:pr.data?.motoboy,total_pedido:pr.data?.total};
   Object.assign(p,upd);
-  let taxa=null;
-  if(!(parseFloat(p.taxa_motoboy)>0)){
-    try{
-      const [faixas,pd]=await Promise.all([_getFaixasPagamento(p.loja_id),_fetchPdAtual(p.loja_id)]);
-      const t=_calcTaxaMotoboy({distancia_km:distKm,com_retorno:false,gorjeta:parseFloat(p.gorjeta)||0,preco_dinamico:pd?.entregador||0,loja_id:p.loja_id},faixas&&faixas.length?faixas:undefined);
-      if(t!=null&&t>0){const r2=await db('pedidos','PATCH',{taxa_motoboy:t},`?id=eq.${p.id}`);if(Array.isArray(r2)&&r2.length===1){taxa=t;p.taxa_motoboy=t;}}
-    }catch(e){console.error('[pedido_app_completo] taxa_motoboy',e);}
-  }
-  await logAcao('pedido_app_localizado',{pedido_id:p.id,numero:p.numero,loja_id:p.loja_id,distancia_km:distKm,latitude:geo.lat,longitude:geo.lng,taxa_motoboy:taxa,endereco_google:geo.display||null});
-  return{ok:true,...upd,taxa_motoboy:taxa};
+  await logAcao('pedido_app_localizado',{pedido_id:p.id,numero:p.numero,loja_id:p.loja_id,distancia_km:distKm,gps_do_app:!!geo.doApp,entrega:upd.taxa_entrega,taxa_motoboy:upd.taxa_motoboy,endereco_google:geo.display||null});
+  return{ok:true,...upd};
+}
+async function _cardapioChavePix(lojaId){  // cardapio_fluxo_loja: chave Pix que o cliente do app usa para pagar a loja
+  const l=allLojas.find(x=>x.id===lojaId)||{};
+  const v=prompt('Chave Pix Da Loja Para O Cliente Do App Pagar (Celular, E-mail, CPF/CNPJ Ou Chave Aleatória):',l.chave_pix_cliente||'');
+  if(v==null)return;
+  const r=await _dbRpcDetalhe('loja_chave_pix_salvar',{p_loja:lojaId,p_chave:v.trim()});
+  if(!r.ok){showNotif('Chave Não Salva',_erroPedidoApp(r.erro)==='Erro'?'Confira A Chave (3 A 140 Letras).':_erroPedidoApp(r.erro),'var(--red)');return;}
+  l.chave_pix_cliente=v.trim()||null;_lojasLidasEm=0;
+  showNotif('✅ Chave Pix Salva','');await atualizarTudo();
 }
 async function _aceitarPedidoApp(id){
   const p=allPedidos.find(x=>x.id===id);
@@ -5631,8 +5644,10 @@ async function _aceitarPedidoApp(id){
     if(!g.ok){showNotif('Localize O Endereço Antes De Aceitar',`${_MOTIVOS_GEO_APP[g.motivo]||'Endereço Não Encontrado.'} Corrija O Endereço No Editar Pedido.`,'var(--red)');return;}
   }
   const semTel=String(p?.telefone||'').replace(/\D/g,'').length<10;
-  if(!confirm(`Aceitar O Pedido #${p?.numero||''}?${semTel?'\n\n⚠️ Pedido Sem Telefone Do Cliente.':''}\n\nAceite Só Depois De Confirmar O Pagamento Com O Cliente. O Pedido Vai Para Em Preparo.`))return;
+  const _entA=p?.origem==='app_cliente'&&!p?.retirada&&parseFloat(p?.taxa_entrega)>0?`\n\nA Entrega De R$ ${parseFloat(p.taxa_entrega).toFixed(2).replace('.',',')} Sai Do Seu Crédito E O Entregador É Chamado Na Hora.`:'';  // cardapio_fluxo_loja
+  if(!confirm(`Aceitar O Pedido #${p?.numero||''}?${semTel?'\n\n⚠️ Pedido Sem Telefone Do Cliente.':''}\n\nAceite Só Depois De Confirmar O Pix Do Cliente.${_entA}`))return;
   const r=await _dbRpcDetalhe('loja_aceitar_pedido_app',{p_pedido:id});
+  if(!r.ok&&r.hint==='saldo_insuficiente'){_avisoSaldoInsuficiente(String(r.erro||'').replace(/^saldo_insuficiente:\s*/,''));await atualizarTudo();return;}
   if(!r.ok){showNotif('Não Foi Possível Aceitar',_erroPedidoApp(r.erro),'var(--red)');await atualizarTudo();return;}
   showNotif('✅ Pedido Aceito',`#${p?.numero||''} Em Preparo`);await atualizarTudo();
 }
